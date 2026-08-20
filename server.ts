@@ -1,0 +1,551 @@
+import express from 'express';
+import path from 'path';
+import dotenv from 'dotenv';
+import { GoogleGenAI } from '@google/genai';
+import { createServer as createViteServer } from 'vite';
+import { getDb, schema } from './src/db';
+import { eq, desc } from 'drizzle-orm';
+
+dotenv.config();
+
+const app = express();
+const PORT = 3005;
+
+app.use(express.json());
+
+// Initialize Gemini with telemetry User-Agent header
+let aiClient: GoogleGenAI | null = null;
+function getGeminiClient(): GoogleGenAI | null {
+  if (!aiClient && process.env.GEMINI_API_KEY) {
+    aiClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return aiClient;
+}
+
+// Health check
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', time: new Date().toISOString() });
+});
+
+// ----------------------------------------------------
+// DATABASE SYNC & PERSISTENCE ENDPOINTS (PostgreSQL / Cloud SQL)
+// ----------------------------------------------------
+
+// Load full state from PostgreSQL
+app.get('/api/state', async (_req, res) => {
+  try {
+    if (!process.env.DATABASE_URL) {
+      res.json({ hasDatabase: false });
+      return;
+    }
+
+    const db = getDb();
+    const [allMemories, allTasks, allReminders, allCallLogs, allMessages, settings] = await Promise.all([
+      db.select().from(schema.memories).orderBy(desc(schema.memories.createdAt)),
+      db.select().from(schema.tasks).orderBy(desc(schema.tasks.createdAt)),
+      db.select().from(schema.reminders).orderBy(desc(schema.reminders.createdAt)),
+      db.select().from(schema.callLogs).orderBy(desc(schema.callLogs.timestamp)),
+      db.select().from(schema.chatMessages).orderBy(schema.chatMessages.timestamp),
+      db.select().from(schema.assistantSettings),
+    ]);
+
+    const formattedMessages = allMessages.map((m) => ({
+      id: m.id,
+      sender: m.sender,
+      text: m.text,
+      timestamp: m.timestamp.toISOString(),
+      actionMeta: m.actionMeta ? JSON.parse(m.actionMeta) : undefined,
+    }));
+
+    const formattedMemories = allMemories.map((m) => ({
+      id: m.id,
+      content: m.content,
+      category: m.category || 'general',
+      source: m.source || 'voice',
+      createdAt: m.createdAt.toISOString(),
+    }));
+
+    const formattedTasks = allTasks.map((t) => ({
+      id: t.id,
+      title: t.title,
+      description: t.description || undefined,
+      status: t.status as 'pending' | 'completed',
+      dueDate: t.dueDate || undefined,
+      createdAt: t.createdAt.toISOString(),
+      completedAt: t.completedAt ? t.completedAt.toISOString() : undefined,
+    }));
+
+    const formattedReminders = allReminders.map((r) => ({
+      id: r.id,
+      title: r.title,
+      date: r.date,
+      time: r.time,
+      status: r.status as 'active' | 'completed' | 'dismissed',
+      createdAt: r.createdAt.toISOString(),
+    }));
+
+    const formattedCalls = allCallLogs.map((c) => ({
+      id: c.id,
+      caller: c.caller,
+      phone: c.phone || '',
+      subject: c.subject,
+      summary: c.summary,
+      actionTask: c.actionTask || undefined,
+      transcript: c.transcript ? JSON.parse(c.transcript) : [],
+      timestamp: c.timestamp.toISOString(),
+    }));
+
+    let busyState = { isBusy: false, untilTimestamp: null };
+    let voiceEnabled = true;
+
+    for (const setting of settings) {
+      if (setting.key === 'busy_state') {
+        try {
+          busyState = JSON.parse(setting.value);
+        } catch {}
+      } else if (setting.key === 'voice_enabled') {
+        try {
+          voiceEnabled = JSON.parse(setting.value);
+        } catch {}
+      }
+    }
+
+    res.json({
+      hasDatabase: true,
+      memories: formattedMemories,
+      tasks: formattedTasks,
+      reminders: formattedReminders,
+      callLogs: formattedCalls,
+      messages: formattedMessages,
+      busyState,
+      voiceEnabled,
+    });
+  } catch (error: any) {
+    console.error('Error fetching state from PostgreSQL:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Create Memory
+app.post('/api/memories', async (req, res) => {
+  try {
+    const { id, content, category, source } = req.body;
+    if (!content) {
+      res.status(400).json({ error: 'Treść pamięci jest wymagana' });
+      return;
+    }
+    const memId = id || 'mem_' + Date.now();
+    if (process.env.DATABASE_URL) {
+      const db = getDb();
+      await db.insert(schema.memories).values({
+        id: memId,
+        content,
+        category: category || 'general',
+        source: source || 'voice',
+        createdAt: new Date(),
+      });
+    }
+    res.json({ success: true, id: memId });
+  } catch (error: any) {
+    console.error('Error creating memory:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Delete Memory
+app.delete('/api/memories/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (process.env.DATABASE_URL) {
+      const db = getDb();
+      await db.delete(schema.memories).where(eq(schema.memories.id, id));
+    }
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Error deleting memory:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Create Task
+app.post('/api/tasks', async (req, res) => {
+  try {
+    const { id, title, description, dueDate, status } = req.body;
+    if (!title) {
+      res.status(400).json({ error: 'Tytuł zadania jest wymagany' });
+      return;
+    }
+    const taskId = id || 'task_' + Date.now();
+    if (process.env.DATABASE_URL) {
+      const db = getDb();
+      await db.insert(schema.tasks).values({
+        id: taskId,
+        title,
+        description,
+        dueDate,
+        status: status || 'pending',
+        createdAt: new Date(),
+      });
+    }
+    res.json({ success: true, id: taskId });
+  } catch (error: any) {
+    console.error('Error creating task:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Update Task Status
+app.patch('/api/tasks/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+    if (process.env.DATABASE_URL) {
+      const db = getDb();
+      await db
+        .update(schema.tasks)
+        .set({
+          status,
+          completedAt: status === 'completed' ? new Date() : null,
+        })
+        .where(eq(schema.tasks.id, id));
+    }
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Error updating task:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Delete Task
+app.delete('/api/tasks/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (process.env.DATABASE_URL) {
+      const db = getDb();
+      await db.delete(schema.tasks).where(eq(schema.tasks.id, id));
+    }
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Error deleting task:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Create Reminder
+app.post('/api/reminders', async (req, res) => {
+  try {
+    const { id, title, date, time } = req.body;
+    const remId = id || 'rem_' + Date.now();
+    if (process.env.DATABASE_URL) {
+      const db = getDb();
+      await db.insert(schema.reminders).values({
+        id: remId,
+        title,
+        date,
+        time,
+        status: 'active',
+        createdAt: new Date(),
+      });
+    }
+    res.json({ success: true, id: remId });
+  } catch (error: any) {
+    console.error('Error creating reminder:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Delete Reminder
+app.delete('/api/reminders/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (process.env.DATABASE_URL) {
+      const db = getDb();
+      await db.delete(schema.reminders).where(eq(schema.reminders.id, id));
+    }
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Error deleting reminder:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Save Chat Message
+app.post('/api/messages', async (req, res) => {
+  try {
+    const { id, sender, text, actionMeta } = req.body;
+    const msgId = id || 'msg_' + Date.now();
+    if (process.env.DATABASE_URL) {
+      const db = getDb();
+      await db.insert(schema.chatMessages).values({
+        id: msgId,
+        sender,
+        text,
+        actionMeta: actionMeta ? JSON.stringify(actionMeta) : null,
+        timestamp: new Date(),
+      });
+    }
+    res.json({ success: true, id: msgId });
+  } catch (error: any) {
+    console.error('Error saving message:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Save Call Log
+app.post('/api/call-logs', async (req, res) => {
+  try {
+    const { id, caller, phone, subject, summary, actionTask, transcript } = req.body;
+    const callId = id || 'call_' + Date.now();
+    if (process.env.DATABASE_URL) {
+      const db = getDb();
+      await db.insert(schema.callLogs).values({
+        id: callId,
+        caller,
+        phone,
+        subject,
+        summary,
+        actionTask,
+        transcript: transcript ? JSON.stringify(transcript) : null,
+        timestamp: new Date(),
+      });
+    }
+    res.json({ success: true, id: callId });
+  } catch (error: any) {
+    console.error('Error saving call log:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Save Settings (Busy State, Voice Enabled)
+app.post('/api/settings', async (req, res) => {
+  try {
+    const { key, value } = req.body;
+    if (process.env.DATABASE_URL) {
+      const db = getDb();
+      const stringValue = typeof value === 'string' ? value : JSON.stringify(value);
+      await db
+        .insert(schema.assistantSettings)
+        .values({
+          key,
+          value: stringValue,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: schema.assistantSettings.key,
+          set: {
+            value: stringValue,
+            updatedAt: new Date(),
+          },
+        });
+    }
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Error saving settings:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ----------------------------------------------------
+// AI ASSISTANT NATURAL LANGUAGE PROCESSING
+// ----------------------------------------------------
+app.post('/api/assistant/process', async (req, res) => {
+  try {
+    const { userMessage, memories = [], tasks = [], reminders = [], conversationHistory = [], currentTime } = req.body;
+
+    if (!userMessage || typeof userMessage !== 'string') {
+      res.status(400).json({ error: 'Brak wiadomości użytkownika' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.json({ useFallback: true });
+      return;
+    }
+
+    const systemInstruction = `Jesteś "My Assistant" (Mój Asystent) — minimalistycznym, inteligentnym osobistym sekretarzem i zewnętrzną pamięcią użytkownika.
+Twoim celem jest zdjęcie z głowy użytkownika konieczności pamiętania rzeczy i ręcznego robienia notatek.
+Język odpowiedzi: polski. Styl: zwięzły, kulturalny, konkretny, naturalny, nie gadatliwy.
+
+Aktualny czas użytkownika: ${currentTime || new Date().toISOString()}.
+
+Baza zapisanej pamięci użytkownika (fakty, relacje, kody, notatki):
+${JSON.stringify(memories, null, 2)}
+
+Aktualne zadania użytkownika:
+${JSON.stringify(tasks, null, 2)}
+
+Aktualne przypomnienia:
+${JSON.stringify(reminders, null, 2)}
+
+Twoje zadanie:
+Przeanalizuj wypowiedź użytkownika i wybierz jedną z głównych intencji:
+1. "ADD_MEMORY" - użytkownik prosi o zapamiętanie faktu, informacji, relacji, kodu ("Zapamiętaj, że...", "Piotr jest...", "Mój kod to...", "Jutro jadę do...")
+2. "QUERY_MEMORY" - użytkownik pyta o zapamiętaną informację ("Kto jest...", "Gdzie jutro jadę?", "Jaki mam PIN...", "Co ostatnio kazałem Ci zapamiętać?")
+3. "ADD_TASK" - użytkownik dodaje zadanie ("Dodaj zadanie...", "Muszę wysłać...", "Do zrobienia:...")
+4. "LIST_TASKS" - użytkownik pyta o zadania ("Jakie mam zadania?", "Co mam do zrobienia?")
+5. "COMPLETE_TASK" - użytkownik informuje o wykonaniu zadania ("Zrobiłem zadanie...", "Oznacz jako wykonane...")
+6. "ADD_REMINDER" - użytkownik prosi o przypomnienie ("Przypomnij mi jutro o 10...", "Przypomnij mi za godzinę...")
+7. "DAY_SUMMARY" - użytkownik pyta o plan dnia ("Co mam dzisiaj?", "Co mam jutro?", "Jaki mam plan?")
+8. "GENERAL_CHAT" - powitanie, proste pytanie, podziękowanie ("Cześć", "Dzięki", "Kim jesteś?")
+
+Zwróć odpowiedź w czystym formacie JSON o schemacie:
+{
+  "intent": "ADD_MEMORY" | "QUERY_MEMORY" | "ADD_TASK" | "LIST_TASKS" | "COMPLETE_TASK" | "ADD_REMINDER" | "DAY_SUMMARY" | "GENERAL_CHAT",
+  "reply": "Treść odpowiedzi asystenta do użytkownika w naturalnym języku polskim",
+  "extractedMemory": {
+    "content": "dokładna treść faktu do zapisania (jeśli ADD_MEMORY)",
+    "category": "person" | "location" | "code_pin" | "date" | "general"
+  } (opcjonalnie),
+  "extractedTask": {
+    "title": "Tytuł zadania (jeśli ADD_TASK)",
+    "description": "Opcjonalny opis",
+    "dueDate": "Opcjonalny termin (np. 'dzisiaj', 'jutro', '2026-08-17')"
+  } (opcjonalnie),
+  "extractedReminder": {
+    "title": "Treść przypomnienia (jeśli ADD_REMINDER)",
+    "date": "Data przypomnienia (np. 'jutro', '2026-08-17', 'dzisiaj')",
+    "time": "Godzina (np. '09:00', '10:30', '15:00')"
+  } (opcjonalnie),
+  "completedTaskId": "ID zadania do oznaczenia jako wykonane (jeśli COMPLETE_TASK)" (opcjonalnie)
+}`;
+
+    const contents = [
+      ...conversationHistory.slice(-6).map((msg: any) => ({
+        role: msg.sender === 'user' ? 'user' : 'model',
+        parts: [{ text: msg.text }],
+      })),
+      {
+        role: 'user',
+        parts: [{ text: userMessage }],
+      },
+    ];
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.7-flash',
+      contents: contents,
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        temperature: 0.2,
+      },
+    });
+
+    const rawText = response.text || '{}';
+    let parsedResult;
+    try {
+      parsedResult = JSON.parse(rawText);
+    } catch {
+      parsedResult = {
+        intent: 'GENERAL_CHAT',
+        reply: rawText,
+      };
+    }
+
+    res.json(parsedResult);
+  } catch (error: any) {
+    console.error('Error processing message with Gemini:', error);
+    res.json({ useFallback: true, error: error.message });
+  }
+});
+
+// Simulate incoming telephone call handler
+app.post('/api/assistant/simulate-call', async (req, res) => {
+  try {
+    const { scenarioType = 'default' } = req.body;
+
+    const defaultCall = {
+      caller: 'Piotr Kowalski',
+      phone: '+48 601 234 567',
+      subject: 'Strona internetowa',
+      summary: 'Piotr potrzebuje zmian na stronie internetowej do piątku i prosi o kontakt jutro rano.',
+      actionTask: 'Oddzwonić do Piotra jutro rano w sprawie strony internetowej',
+      transcript: [
+        {
+          speaker: 'caller',
+          text: 'Dzień dobry, chciałem porozmawiać z Marcinem.',
+        },
+        {
+          speaker: 'assistant',
+          text: 'Dzień dobry. Marcin jest obecnie niedostępny. Mogę przekazać mu wiadomość. W czym mogę pomóc?',
+        },
+        {
+          speaker: 'caller',
+          text: 'Chodzi o stronę internetową. Proszę powiedzieć, że potrzebuję zmian do piątku i żeby oddzwonił jutro rano.',
+        },
+        {
+          speaker: 'assistant',
+          text: 'Oczywiście, zapisałem wiadomość: zmiany na stronie do piątku i prośba o kontakt jutro rano. Przekażę Marcinowi od razu po powrocie. Miłego dnia!',
+        },
+      ],
+    };
+
+    if (scenarioType === 'mechanic') {
+      res.json({
+        caller: 'Tomasz (Mechanik)',
+        phone: '+48 502 987 654',
+        subject: 'Odbiór samochodu z serwisu',
+        summary: 'Samochód jest gotowy do odbioru. Wymieniono klocki hamulcowe i olej. Warsztat czynny do 18:00.',
+        actionTask: 'Odebrać samochód od mechanika Tomasza przed 18:00',
+        transcript: [
+          { speaker: 'caller', text: 'Cześć Marcin, z tej strony Tomek z warsztatu samochodowego.' },
+          { speaker: 'assistant', text: 'Dzień dobry! Marcin jest teraz zajęty, jestem jego asystentem. Słucham?' },
+          { speaker: 'caller', text: 'Auto jest już zrobione, klocki i olej wymienione, można odbierać dzisiaj do godziny 18:00.' },
+          { speaker: 'assistant', text: 'Świetnie, zapisałem informację o odbiorze auta do 18:00. Marcin otrzyma notatkę.' },
+        ],
+      });
+      return;
+    }
+
+    if (scenarioType === 'doctor') {
+      res.json({
+        caller: 'Przychodnia Medyczna',
+        phone: '+48 22 800 11 22',
+        subject: 'Potwierdzenie wizyty',
+        summary: 'Pani z rejestracji prosi o potwierdzenie wizyty u stomatologa w czwartek o 15:30.',
+        actionTask: 'Potwierdzić wizytę u stomatologa na czwartek 15:30',
+        transcript: [
+          { speaker: 'caller', text: 'Dzień dobry, dzwonię z Centrum Medycznego w sprawie czwartkowej wizyty.' },
+          { speaker: 'assistant', text: 'Dzień dobry, asystent Marcina przy telefonie. Marcin jest w tej chwili na spotkaniu.' },
+          { speaker: 'caller', text: 'Chciałam tylko potwierdzić wizytę u stomatologa w czwartek na 15:30.' },
+          { speaker: 'assistant', text: 'Dziękuję, zapisałem termin czwartek 15:30 i przekażę do kalendarza Marcina.' },
+        ],
+      });
+      return;
+    }
+
+    res.json(defaultCall);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Vite Middleware & SPA serving
+async function startServer() {
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`My Assistant Server running on http://localhost:${PORT}`);
+  });
+}
+
+startServer();

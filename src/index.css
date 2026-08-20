@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    background-color: #fdfcfb;
+    color: #1a1a1a;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .font-serif {
+    font-family: "Newsreader", Georgia, Cambria, "Times New Roman", Times, serif;
+  }
+}
+
+/* Hide scrollbar for clean horizontal mobile sliders */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
