@@ -1,5 +1,6 @@
 import express from 'express';
 import path from 'path';
+import https from 'https';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
@@ -12,6 +13,46 @@ const app = express();
 const PORT = 3005;
 
 app.use(express.json());
+
+function fetchElevenLabsAudio(
+  voiceId: string,
+  apiKey: string,
+  body: Record<string, unknown>
+): Promise<{ statusCode: number; buffer: Buffer }> {
+  const payload = JSON.stringify(body);
+
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        hostname: 'api.elevenlabs.io',
+        path: `/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`,
+        method: 'POST',
+        headers: {
+          'xi-api-key': apiKey,
+          'Content-Type': 'application/json',
+          Accept: 'audio/mpeg',
+          'Content-Length': Buffer.byteLength(payload),
+        },
+        // Same local/dev TLS quirk as Supabase pg connections on this machine.
+        rejectUnauthorized: false,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        res.on('end', () => {
+          resolve({
+            statusCode: res.statusCode || 500,
+            buffer: Buffer.concat(chunks),
+          });
+        });
+      }
+    );
+
+    req.on('error', reject);
+    req.write(payload);
+    req.end();
+  });
+}
 
 // Initialize Gemini with telemetry User-Agent header
 let aiClient: GoogleGenAI | null = null;
@@ -396,6 +437,14 @@ Przeanalizuj wypowiedź użytkownika i wybierz jedną z głównych intencji:
 7. "DAY_SUMMARY" - użytkownik pyta o plan dnia ("Co mam dzisiaj?", "Co mam jutro?", "Jaki mam plan?")
 8. "GENERAL_CHAT" - powitanie, proste pytanie, podziękowanie ("Cześć", "Dzięki", "Kim jesteś?")
 
+Zasady odpowiedzi (szczególnie QUERY_MEMORY):
+- Bądź zwięzły. Podaj fakt wprost.
+- Jeśli odnosisz się do zapisanej informacji, użyj frazy „Znalazłem w pamięci” maksymalnie raz, potem sam fakt.
+- Nie powtarzaj „w pamięci” drugi raz. Nie otaczaj całego faktu cudzysłowami.
+- Przykład dobry: „Znalazłem w pamięci. Numer do księgowej to 601 234 567.”
+- Przykład zły: „Znalazłem w pamięci. W pamięci: numer…” / „… mam w pamięci …”
+- W extractedMemory.content zapisuj TYLKO sam fakt (np. „Numer księgowej to 570230684”), bez fraz „w pamięci” / „W pamieci:”.
+
 Zwróć odpowiedź w czystym formacie JSON o schemacie:
 {
   "intent": "ADD_MEMORY" | "QUERY_MEMORY" | "ADD_TASK" | "LIST_TASKS" | "COMPLETE_TASK" | "ADD_REMINDER" | "DAY_SUMMARY" | "GENERAL_CHAT",
@@ -524,6 +573,54 @@ app.post('/api/assistant/simulate-call', async (req, res) => {
     res.json(defaultCall);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// ----------------------------------------------------
+// TEXT-TO-SPEECH (ElevenLabs) — server-side only
+// ----------------------------------------------------
+app.post('/api/tts', async (req, res) => {
+  try {
+    const apiKey = process.env.ELEVENLABS_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({ error: 'TTS niedostępne' });
+      return;
+    }
+
+    const rawText = req.body?.text;
+    if (!rawText || typeof rawText !== 'string' || !rawText.trim()) {
+      res.status(400).json({ error: 'Brak tekstu do odczytania' });
+      return;
+    }
+
+    const cleanText = rawText
+      .replace(/\*\*/g, '')
+      .replace(/\*/g, '')
+      .replace(/#+/g, '')
+      .replace(/`/g, '')
+      .trim()
+      .slice(0, 2500);
+
+    const voiceId = process.env.ELEVENLABS_VOICE_ID || 'JBFqnCBsd6RMkjVDRZzb';
+    const modelId = process.env.ELEVENLABS_MODEL_ID || 'eleven_multilingual_v2';
+
+    const elevenRes = await fetchElevenLabsAudio(voiceId, apiKey, {
+      text: cleanText,
+      model_id: modelId,
+    });
+
+    if (elevenRes.statusCode < 200 || elevenRes.statusCode >= 300) {
+      console.error('ElevenLabs TTS failed with status:', elevenRes.statusCode);
+      res.status(502).json({ error: 'Nie udało się wygenerować głosu' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(elevenRes.buffer);
+  } catch (error) {
+    console.error('ElevenLabs TTS request failed');
+    res.status(500).json({ error: 'Błąd generowania głosu' });
   }
 });
 

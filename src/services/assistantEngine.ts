@@ -51,14 +51,14 @@ export async function processAssistantMessage(
 
 function handleGeminiResponse(data: any, originalInput: string): ProcessResult {
   const result: ProcessResult = {
-    reply: data.reply,
+    reply: sanitizeMemoryReply(String(data.reply || '')),
     intent: data.intent || 'GENERAL_CHAT',
   };
 
   if (data.extractedMemory?.content) {
     const memory: MemoryItem = {
       id: 'mem_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
-      content: data.extractedMemory.content,
+      content: normalizeMemoryFact(data.extractedMemory.content),
       category: data.extractedMemory.category || 'general',
       createdAt: new Date().toISOString(),
       source: 'voice',
@@ -255,6 +255,7 @@ export function processLocalAssistantMessage(
   if (memoryMatch && memoryMatch[1]) {
     let memoryContent = memoryMatch[1].trim();
     memoryContent = memoryContent.replace(/^["']|["']$/g, '');
+    memoryContent = normalizeMemoryFact(memoryContent);
 
     const newMemory: MemoryItem = {
       id: 'mem_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
@@ -366,6 +367,46 @@ function categorizeMemory(content: string): 'person' | 'location' | 'code_pin' |
   return 'general';
 }
 
+/** Strip meta phrases like "W pamięci:" / "W pamieci:" from stored facts. */
+function normalizeMemoryFact(content: string): string {
+  let fact = content
+    .replace(/^["'«»]+|["'«»]+$/g, '')
+    .replace(
+      /^(znalazł[ae]m\s+|zapisał[ae]m\s+|zapamiętał[ae]m\s+)?w\s+pami[eę]ci[:\s.\-]*/gi,
+      ''
+    )
+    .replace(/\s+w\s+pami[eę]ci\.?$/gi, '')
+    .replace(/^["'«»]+|["'«»]+$/g, '')
+    .trim();
+
+  if (fact) {
+    fact = fact.charAt(0).toUpperCase() + fact.slice(1);
+  }
+  return fact;
+}
+
+/** Keep a single "Znalazłem w pamięci" lead-in; drop a second "W pamięci:". */
+function sanitizeMemoryReply(reply: string): string {
+  let text = reply.trim();
+  const lead = 'Znalazłem w pamięci.';
+  const leadRe = /^znalazł[ae]m\s+w\s+pami[eę]ci[.!]?\s*/i;
+
+  if (leadRe.test(text)) {
+    const rest = normalizeMemoryFact(text.replace(leadRe, ''));
+    text = rest ? `${lead} ${rest}` : lead;
+  } else {
+    text = text.replace(/^(w\s+pami[eę]ci[:\s.\-]*)+/i, '').trim();
+  }
+
+  // Collapse accidental double lead-ins
+  text = text.replace(
+    /(znalazł[ae]m\s+w\s+pami[eę]ci[.!]?\s*){2,}/gi,
+    `${lead} `
+  );
+
+  return text;
+}
+
 function searchMemory(query: string, memories: MemoryItem[], history: ChatMessage[]): string | null {
   const q = query.toLowerCase().replace(/[?!.,]/g, '').trim();
 
@@ -421,12 +462,17 @@ function searchMemory(query: string, memories: MemoryItem[], history: ChatMessag
   }
 
   // General keyword scan across all memories
-  const words = q.split(/\s+/).filter((w) => w.length > 3 && !['jest', 'moim', 'kto', 'gdzie', 'kiedy', 'jaki', 'jaka', 'czym'].includes(w));
+  const stopWords = new Set([
+    'jest', 'moim', 'moja', 'moje', 'kto', 'gdzie', 'kiedy', 'jaki', 'jaka', 'jakie',
+    'czym', 'jakiś', 'numer', 'do', 'mam', 'mój', 'mojej', 'podaj', 'powiedz', 'ile',
+  ]);
+  const words = q.split(/\s+/).filter((w) => w.length > 2 && !stopWords.has(w));
   for (const memory of memories) {
     const memLower = memory.content.toLowerCase();
     const matchesAll = words.some((word) => memLower.includes(word));
     if (matchesAll) {
-      return `Znalazłem w pamięci: "${memory.content}".`;
+      const fact = normalizeMemoryFact(memory.content);
+      return fact ? `Znalazłem w pamięci. ${fact}` : 'Znalazłem w pamięci.';
     }
   }
 

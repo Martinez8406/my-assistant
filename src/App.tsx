@@ -24,7 +24,6 @@ import {
   stopSpeaking,
 } from './services/speech';
 import {
-  playListenStartSound,
   playListenStopSound,
   playSuccessChime,
 } from './utils/audio';
@@ -405,7 +404,8 @@ export default function App() {
       setStatus('ready');
       playListenStopSound();
     } else {
-      playListenStartSound();
+      // Stop any TTS first — playing audio often kills Chrome SpeechRecognition.
+      stopSpeaking();
       setInterimTranscript('');
       const started = startSpeechRecognition(
         (interim) => {
@@ -422,15 +422,17 @@ export default function App() {
         () => {
           setIsListening(true);
           setStatus('listening');
+          // No beep here — AudioContext tones often abort Chrome SpeechRecognition.
         },
         () => {
           setIsListening(false);
-          setStatus('ready');
+          setStatus((prev) => (prev === 'listening' ? 'ready' : prev));
         },
         (err) => {
           console.warn('Speech recognition error:', err);
           setIsListening(false);
           setStatus('ready');
+          addSystemMessage(err);
         }
       );
 
