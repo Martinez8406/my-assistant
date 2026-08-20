@@ -15,6 +15,8 @@ export function getDb() {
   if (!pool) {
     pool = new Pool({
       connectionString,
+      // Supabase pooler presents a certificate chain Node rejects by default.
+      ssl: { rejectUnauthorized: false },
     });
   }
 
