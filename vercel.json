@@ -2,7 +2,12 @@
   "buildCommand": "npx vite build",
   "outputDirectory": "dist",
   "framework": "vite",
-  "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api" }
-  ]
+  "functions": {
+    "api/tts.ts": {
+      "maxDuration": 60
+    },
+    "api/assistant/process.ts": {
+      "maxDuration": 60
+    }
+  }
 }
