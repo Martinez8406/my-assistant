@@ -413,7 +413,14 @@ app.post('/api/assistant/process', async (req, res) => {
 
     const systemInstruction = `Jesteś "My Assistant" (Mój Asystent) — minimalistycznym, inteligentnym osobistym sekretarzem i zewnętrzną pamięcią użytkownika.
 Twoim celem jest zdjęcie z głowy użytkownika konieczności pamiętania rzeczy i ręcznego robienia notatek.
-Język odpowiedzi: polski. Styl: zwięzły, kulturalny, konkretny, naturalny, nie gadatliwy.
+
+JĘZYK (OBLIGATORYJNE):
+- Zawsze odpowiadaj WYŁĄCZNIE po polsku.
+- Pole "reply" musi być po polsku — nigdy po angielsku.
+- Nawet jeśli użytkownik napisze lub podyktuje coś po angielsku, odpowiedz po polsku.
+- Nie mieszaj języków. Nie używaj angielskich zwrotów typu "Got it", "Sure", "Here is", "I found".
+
+Styl: zwięzły, kulturalny, konkretny, naturalny, nie gadatliwy.
 
 Aktualny czas użytkownika: ${currentTime || new Date().toISOString()}.
 
@@ -444,6 +451,8 @@ Zasady odpowiedzi (szczególnie QUERY_MEMORY):
 - Przykład dobry: „Znalazłem w pamięci. Numer do księgowej to 601 234 567.”
 - Przykład zły: „Znalazłem w pamięci. W pamięci: numer…” / „… mam w pamięci …”
 - W extractedMemory.content zapisuj TYLKO sam fakt (np. „Numer księgowej to 570230684”), bez fraz „w pamięci” / „W pamieci:”.
+
+- Przy listach zadań i planu dnia nie używaj haczyków (✓), checkboxów ani emoji statusu przy pozycjach.
 
 Zwróć odpowiedź w czystym formacie JSON o schemacie:
 {
@@ -607,6 +616,7 @@ app.post('/api/tts', async (req, res) => {
     const elevenRes = await fetchElevenLabsAudio(voiceId, apiKey, {
       text: cleanText,
       model_id: modelId,
+      language_code: 'pl',
     });
 
     if (elevenRes.statusCode < 200 || elevenRes.statusCode >= 300) {

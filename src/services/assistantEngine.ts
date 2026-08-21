@@ -154,7 +154,7 @@ export function processLocalAssistantMessage(
 
     const itemsList: string[] = [];
     activeReminders.forEach((r) => itemsList.push(`⏰ Przypomnienie (${r.time || 'w ciągu dnia'}): ${r.title}`));
-    activeTasks.forEach((t) => itemsList.push(`✓ Zadanie: ${t.title}${t.dueDate ? ` (termin: ${t.dueDate})` : ''}`));
+    activeTasks.forEach((t) => itemsList.push(`Zadanie: ${t.title}${t.dueDate ? ` (termin: ${t.dueDate})` : ''}`));
 
     const count = itemsList.length;
     const replyText = `Dzisiaj masz ${count} ${count === 1 ? 'rzecz' : count < 5 ? 'rzeczy' : 'rzeczy'}:\n\n` +
