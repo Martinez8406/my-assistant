@@ -3,7 +3,6 @@ import path from 'path';
 import https from 'https';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
-import { createServer as createViteServer } from 'vite';
 import { getDb, schema } from './src/db';
 import { eq, desc } from 'drizzle-orm';
 
@@ -14,11 +13,30 @@ const PORT = 3005;
 
 app.use(express.json());
 
-function fetchElevenLabsAudio(
+async function fetchElevenLabsAudio(
   voiceId: string,
   apiKey: string,
   body: Record<string, unknown>
 ): Promise<{ statusCode: number; buffer: Buffer }> {
+  // On Vercel / normal Node TLS works with fetch. Local Windows sometimes needs the
+  // legacy https agent with rejectUnauthorized: false.
+  if (process.env.VERCEL || process.env.ELEVENLABS_USE_FETCH === '1') {
+    const res = await fetch(
+      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`,
+      {
+        method: 'POST',
+        headers: {
+          'xi-api-key': apiKey,
+          'Content-Type': 'application/json',
+          Accept: 'audio/mpeg',
+        },
+        body: JSON.stringify(body),
+      }
+    );
+    const buffer = Buffer.from(await res.arrayBuffer());
+    return { statusCode: res.status, buffer };
+  }
+
   const payload = JSON.stringify(body);
 
   return new Promise((resolve, reject) => {
@@ -33,7 +51,6 @@ function fetchElevenLabsAudio(
           Accept: 'audio/mpeg',
           'Content-Length': Buffer.byteLength(payload),
         },
-        // Same local/dev TLS quirk as Supabase pg connections on this machine.
         rejectUnauthorized: false,
       },
       (res) => {
@@ -634,9 +651,10 @@ app.post('/api/tts', async (req, res) => {
   }
 });
 
-// Vite Middleware & SPA serving
+// Vite Middleware & SPA serving (local / non-Vercel only)
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -655,4 +673,10 @@ async function startServer() {
   });
 }
 
-startServer();
+export default app;
+
+// On Vercel the Express app is exported as a serverless function (see /api).
+// Locally we still start the full Node server.
+if (!process.env.VERCEL) {
+  startServer();
+}

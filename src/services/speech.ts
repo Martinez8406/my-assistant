@@ -313,6 +313,15 @@ export function stopSpeechRecognition() {
   }
 }
 
+function pickPolishVoice(): SpeechSynthesisVoice | undefined {
+  const voices = window.speechSynthesis.getVoices();
+  return (
+    voices.find((v) => v.lang === 'pl-PL') ||
+    voices.find((v) => v.lang.toLowerCase().startsWith('pl')) ||
+    voices.find((v) => /polish|polski/i.test(v.name))
+  );
+}
+
 function speakWithBrowser(
   text: string,
   onStart?: () => void,
@@ -323,32 +332,46 @@ function speakWithBrowser(
     return;
   }
 
-  try {
-    window.speechSynthesis.cancel();
+  const run = () => {
+    try {
+      window.speechSynthesis.cancel();
 
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'pl-PL';
-    utterance.rate = 1.05;
-    utterance.pitch = 1.0;
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = 'pl-PL';
+      utterance.rate = 1.05;
+      utterance.pitch = 1.0;
 
-    const voices = window.speechSynthesis.getVoices();
-    const plVoice = voices.find((v) => v.lang.startsWith('pl') || v.lang.includes('PL'));
-    if (plVoice) {
-      utterance.voice = plVoice;
+      const plVoice = pickPolishVoice();
+      if (plVoice) {
+        utterance.voice = plVoice;
+      }
+
+      if (onStart) {
+        utterance.onstart = () => onStart();
+      }
+      if (onEnd) {
+        utterance.onend = () => onEnd();
+        utterance.onerror = () => onEnd();
+      }
+
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      if (onEnd) onEnd();
     }
+  };
 
-    if (onStart) {
-      utterance.onstart = () => onStart();
-    }
-    if (onEnd) {
-      utterance.onend = () => onEnd();
-      utterance.onerror = () => onEnd();
-    }
-
-    window.speechSynthesis.speak(utterance);
-  } catch {
-    if (onEnd) onEnd();
+  // Mobile Chrome often loads voices asynchronously.
+  if (window.speechSynthesis.getVoices().length === 0) {
+    const onVoices = () => {
+      window.speechSynthesis.onvoiceschanged = null;
+      run();
+    };
+    window.speechSynthesis.onvoiceschanged = onVoices;
+    window.setTimeout(run, 300);
+    return;
   }
+
+  run();
 }
 
 /**
