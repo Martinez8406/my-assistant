@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Database, Trash2, Plus, CheckCircle2, Circle, Copy, Check, Clock, Brain, CheckSquare, Bell, PhoneCall } from 'lucide-react';
 import { MemoryItem, TaskItem, ReminderItem, CallLogItem } from '../types';
 
@@ -39,6 +39,9 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
   const [newMemoryInput, setNewMemoryInput] = useState('');
   const [newTaskInput, setNewTaskInput] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [phoneTopic, setPhoneTopic] = useState('');
+  const [phoneSubscribeUrl, setPhoneSubscribeUrl] = useState('');
+  const [phoneTestStatus, setPhoneTestStatus] = useState<'idle' | 'sending' | 'ok' | 'error'>('idle');
 
   // Sync initialTab when modal opens
   React.useEffect(() => {
@@ -47,12 +50,38 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
     }
   }, [isOpen, initialTab]);
 
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'reminders') return;
+    fetch('/api/phone-alerts')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data?.topic) return;
+        setPhoneTopic(data.topic);
+        setPhoneSubscribeUrl(data.subscribeUrl || '');
+      })
+      .catch(() => {
+        // Phone alerts stay optional if the server is unavailable.
+      });
+  }, [isOpen, activeTab]);
+
   if (!isOpen) return null;
 
   const handleCopy = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const handlePhoneTest = async () => {
+    setPhoneTestStatus('sending');
+    try {
+      const res = await fetch('/api/phone-alerts/test', { method: 'POST' });
+      const data = await res.json();
+      setPhoneTestStatus(data?.success ? 'ok' : 'error');
+    } catch {
+      setPhoneTestStatus('error');
+    }
+    setTimeout(() => setPhoneTestStatus('idle'), 4000);
   };
 
   const handleCreateMemory = (e: React.FormEvent) => {
@@ -301,9 +330,64 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
           {/* TAB 3: REMINDERS */}
           {activeTab === 'reminders' && (
             <div className="space-y-3">
+              <div className="rounded-xl border border-[#1a1a1a]/10 bg-[#fffcf5] p-3.5">
+                <div className="flex items-start gap-2.5">
+                  <PhoneCall className="mt-0.5 h-4 w-4 text-[#b45309]" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-[#1a1a1a]">Telefon w kieszeni</p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[#5a5651]">
+                      Zainstaluj aplikację <span className="font-semibold">ntfy</span>, włącz powiadomienia systemowe i subskrybuj ten temat. Alarm dotrze na zablokowany ekran.
+                    </p>
+                    {phoneTopic ? (
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(phoneTopic, 'ntfy-topic')}
+                        className="mt-2 flex w-full items-center justify-between rounded-lg border border-[#f0e4d0] bg-white px-2.5 py-1.5 text-left"
+                        title="Kopiuj temat"
+                      >
+                        <code className="truncate text-[11px] font-semibold text-[#1a1a1a]">{phoneTopic}</code>
+                        {copiedId === 'ntfy-topic' ? (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5 shrink-0 text-[#8c857d]" />
+                        )}
+                      </button>
+                    ) : (
+                      <p className="mt-2 text-[11px] text-[#8c857d]">Uruchom serwer asystenta, żeby wygenerować temat.</p>
+                    )}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {phoneSubscribeUrl && (
+                        <a
+                          href={phoneSubscribeUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[11px] font-semibold text-[#b45309] underline underline-offset-2"
+                        >
+                          Otwórz temat
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handlePhoneTest}
+                        disabled={phoneTestStatus === 'sending' || !phoneTopic}
+                        className="rounded-full border border-[#f0e4d0] bg-white px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#b45309] hover:bg-[#fffaf0] disabled:opacity-50"
+                      >
+                        {phoneTestStatus === 'sending'
+                          ? 'Wysyłam...'
+                          : phoneTestStatus === 'ok'
+                            ? 'Wysłano'
+                            : phoneTestStatus === 'error'
+                              ? 'Błąd'
+                              : 'Test na telefon'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               {reminders.length === 0 ? (
                 <div className="py-12 text-center text-xs text-[#8c857d]">
-                  Brak przypomnień. Powiedz „Przypomnij mi jutro o 10...”.
+                  Brak przypomnień. Powiedz „Ustaw alarm na 14:00” albo „Przypomnij mi za 10 minut...”.
                 </div>
               ) : (
                 reminders.map((rem) => (
@@ -319,6 +403,7 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
                         </p>
                         <p className="text-[11px] text-[#b45309] font-medium mt-0.5">
                           {rem.date} o {rem.time}
+                          {rem.status === 'active' ? ' · alarm' : rem.status === 'triggered' ? ' · wywołane' : ' · zakończone'}
                         </p>
                       </div>
                     </div>

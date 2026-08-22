@@ -93,6 +93,48 @@ export async function saveReminderToServer(reminder: ReminderItem) {
   }
 }
 
+export async function updateReminderOnServer(
+  id: string,
+  patch: Partial<Pick<ReminderItem, 'status' | 'date' | 'time' | 'title'>>
+) {
+  try {
+    await fetch(`/api/reminders/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+  } catch (err) {
+    console.warn('Failed to update reminder on server:', err);
+  }
+}
+
+export async function sendPresenceToServer(reminders: ReminderItem[]) {
+  try {
+    await fetch('/api/presence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reminders: reminders.filter((reminder) => reminder.status === 'active'),
+      }),
+    });
+  } catch (err) {
+    console.warn('Failed to send presence to server:', err);
+  }
+}
+
+export function sendLeavingPresence() {
+  try {
+    void fetch('/api/presence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ leaving: true }),
+      keepalive: true,
+    });
+  } catch {
+    // Best-effort on tab close.
+  }
+}
+
 export async function deleteReminderFromServer(id: string) {
   try {
     await fetch(`/api/reminders/${encodeURIComponent(id)}`, { method: 'DELETE' });

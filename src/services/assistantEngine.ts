@@ -1,4 +1,5 @@
 import { MemoryItem, TaskItem, ReminderItem, ChatMessage, ActionMetadata } from '../types';
+import { formatDateYMD, normalizeReminderSchedule, padTime, parseRelativeOffsetMs } from '../utils/reminderSchedule';
 
 export interface ProcessResult {
   reply: string;
@@ -49,6 +50,64 @@ export async function processAssistantMessage(
   return processLocalAssistantMessage(trimmed, memories, tasks, reminders, history);
 }
 
+function extractReminderTitle(text: string): string {
+  let title = text
+    .replace(/^(przypomnij(?:\s+mi)?|ustaw\s+alarm|włącz\s+alarm|zbudź\s+mnie|obudź\s+mnie)\s*/i, '')
+    .replace(/\b(dzisiaj|dziś|jutro|pojutrze)\b/gi, '')
+    .replace(/\b(?:o|na)\s+\d{1,2}(?::\d{2})?\b/gi, '')
+    .replace(/\bza\s+(?:\d+\s*(?:minut[yę]?|min\.?|godzin[yę]?|h)|pół\s+godziny|(?:jedną\s+)?godzinę)\b/gi, '')
+    .replace(/\bw\s+(?:poniedziałek|wtorek|środę|czwartek|piątek|sobotę|niedzielę)\b/gi, '')
+    .replace(/^(żebym|żeby|o|że|na)\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!title) return 'Przypomnienie';
+  return title.charAt(0).toUpperCase() + title.slice(1);
+}
+
+function parseReminderDateFromText(text: string): string {
+  const lower = text.toLowerCase();
+  if (/\bpojutrze\b/.test(lower)) return 'pojutrze';
+  if (/\bjutro\b/.test(lower)) return 'jutro';
+  if (/\b(?:dzisiaj|dziś)\b/.test(lower)) return 'dzisiaj';
+  const iso = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  if (iso) return iso[1];
+  const weekday = lower.match(/\b(poniedziałek|wtorek|środę|czwartek|piątek|sobotę|niedzielę)\b/);
+  if (weekday) return weekday[1];
+  return 'dzisiaj';
+}
+
+function parseReminderTimeFromText(text: string): string | null {
+  const withColon = text.match(/\b(?:o|na)\s+(\d{1,2}):(\d{2})\b/i) || text.match(/\b(\d{1,2}):(\d{2})\b/);
+  if (withColon) return padTime(`${withColon[1]}:${withColon[2]}`);
+  const hourOnly = text.match(/\b(?:o|na)\s+(\d{1,2})\b/i);
+  if (hourOnly) return padTime(`${hourOnly[1]}:00`);
+  return null;
+}
+
+function buildReminderResult(title: string, date: string, time: string): ProcessResult {
+  const schedule = normalizeReminderSchedule(date, time);
+  const newReminder: ReminderItem = {
+    id: 'rem_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+    title: title || 'Przypomnienie',
+    date: schedule.date,
+    time: schedule.time,
+    status: 'active',
+    createdAt: new Date().toISOString(),
+  };
+
+  return {
+    intent: 'ADD_REMINDER',
+    reply: `Ustawiłem alarm na ${schedule.date} o ${schedule.time}: "${newReminder.title}". O tej godzinie pojawi się przypomnienie.`,
+    newReminder,
+    actionMeta: {
+      type: 'reminder_added',
+      title: 'Ustawiono przypomnienie',
+      data: newReminder,
+    },
+  };
+}
+
 function handleGeminiResponse(data: any, originalInput: string): ProcessResult {
   const result: ProcessResult = {
     reply: sanitizeMemoryReply(String(data.reply || '')),
@@ -89,11 +148,22 @@ function handleGeminiResponse(data: any, originalInput: string): ProcessResult {
   }
 
   if (data.extractedReminder?.title) {
+    const relativeMs = parseRelativeOffsetMs(originalInput);
+    const relativeDue = relativeMs !== null ? new Date(Date.now() + relativeMs) : null;
+    const schedule = relativeDue
+      ? {
+          date: formatDateYMD(relativeDue),
+          time: padTime(`${relativeDue.getHours()}:${relativeDue.getMinutes()}`),
+        }
+      : normalizeReminderSchedule(
+          data.extractedReminder.date || 'dzisiaj',
+          data.extractedReminder.time || '10:00'
+        );
     const reminder: ReminderItem = {
       id: 'rem_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
       title: data.extractedReminder.title,
-      date: data.extractedReminder.date || 'dzisiaj',
-      time: data.extractedReminder.time || '10:00',
+      date: schedule.date,
+      time: schedule.time,
       status: 'active',
       createdAt: new Date().toISOString(),
     };
@@ -215,39 +285,18 @@ export function processLocalAssistantMessage(
     };
   }
 
-  // Pattern 4: Adding a Reminder ("Przypomnij mi jutro o 10...", "Przypomnij mi dzisiaj o 15...")
-  const reminderMatch = text.match(/przypomnij\s+mi\s+(?:(dzisiaj|jutro|w\s+\w+|\d{1,2}\s+\w+))?\s*(?:o\s+(\d{1,2}(?::\d{2})?))?,?\s*(?:żebym|żeby|o|że)?\s*(.*)/i);
-  if (reminderMatch) {
-    const rawDate = reminderMatch[1] ? reminderMatch[1].trim() : 'dzisiaj';
-    const rawTime = reminderMatch[2] ? (reminderMatch[2].includes(':') ? reminderMatch[2] : `${reminderMatch[2]}:00`) : '10:00';
-    let remTitle = reminderMatch[3] ? reminderMatch[3].trim() : '';
-
-    if (!remTitle) {
-      remTitle = text.replace(/przypomnij\s+mi/i, '').trim();
+  // Pattern 4: Reminder / alarm ("Przypomnij mi...", "Ustaw alarm na 14:00", "Zbudź mnie za 10 minut")
+  if (/(?:przypomnij(?:\s+mi)?|ustaw\s+alarm|włącz\s+alarm|alarm\s+na|zbudź\s+mnie|obudź\s+mnie)/i.test(text)) {
+    const remTitle = extractReminderTitle(text);
+    const relativeMs = parseRelativeOffsetMs(text);
+    if (relativeMs !== null) {
+      const due = new Date(Date.now() + relativeMs);
+      return buildReminderResult(remTitle, formatDateYMD(due), padTime(`${due.getHours()}:${due.getMinutes()}`));
     }
-    // Clean up title
-    remTitle = remTitle.replace(/^(żebym|żeby|o|że)\s+/i, '').trim();
-    remTitle = remTitle.charAt(0).toUpperCase() + remTitle.slice(1);
 
-    const newReminder: ReminderItem = {
-      id: 'rem_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
-      title: remTitle || 'Ważne przypomnienie',
-      date: rawDate,
-      time: rawTime,
-      status: 'active',
-      createdAt: new Date().toISOString(),
-    };
-
-    return {
-      intent: 'ADD_REMINDER',
-      reply: `Ustawiono przypomnienie na ${rawDate} o ${rawTime}: "${newReminder.title}".`,
-      newReminder,
-      actionMeta: {
-        type: 'reminder_added',
-        title: 'Ustawiono przypomnienie',
-        data: newReminder,
-      },
-    };
+    const rawDate = parseReminderDateFromText(text);
+    const rawTime = parseReminderTimeFromText(text) || '10:00';
+    return buildReminderResult(remTitle, rawDate, rawTime);
   }
 
   // Pattern 5: Adding Memory ("Zapamiętaj, że...", "Zapamiętaj:...", "Zapisz, że...", "W czwartek mam...", "Jutro jadę...")

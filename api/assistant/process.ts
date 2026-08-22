@@ -77,7 +77,7 @@ Przeanalizuj wypowiedź użytkownika i wybierz jedną z głównych intencji:
 3. "ADD_TASK" - użytkownik dodaje zadanie
 4. "LIST_TASKS" - użytkownik pyta o zadania
 5. "COMPLETE_TASK" - użytkownik informuje o wykonaniu zadania
-6. "ADD_REMINDER" - użytkownik prosi o przypomnienie
+6. "ADD_REMINDER" - użytkownik prosi o przypomnienie LUB alarm ("Przypomnij mi...", "Ustaw alarm na 14:00", "Zbudź mnie za 10 minut")
 7. "DAY_SUMMARY" - użytkownik pyta o plan dnia
 8. "GENERAL_CHAT" - powitanie, proste pytanie, podziękowanie
 
@@ -86,6 +86,7 @@ Zasady odpowiedzi (szczególnie QUERY_MEMORY):
 - Jeśli odnosisz się do zapisanej informacji, użyj frazy „Znalazłem w pamięci” maksymalnie raz, potem sam fakt.
 - Nie powtarzaj „w pamięci” drugi raz.
 - W extractedMemory.content zapisuj TYLKO sam fakt, bez fraz „w pamięci”.
+- Przy ADD_REMINDER: date MUSI być YYYY-MM-DD, time MUSI być HH:mm. Przelicz "dzisiaj", "jutro" i "za 10 minut" na konkretną datę i godzinę względem currentTime.
 - Przy listach zadań i planu dnia nie używaj haczyków (✓), checkboxów ani emoji statusu.
 
 Zwróć odpowiedź w czystym formacie JSON o schemacie:
@@ -94,7 +95,7 @@ Zwróć odpowiedź w czystym formacie JSON o schemacie:
   "reply": "Treść odpowiedzi asystenta do użytkownika w naturalnym języku polskim",
   "extractedMemory": { "content": "...", "category": "person" | "location" | "code_pin" | "date" | "general" },
   "extractedTask": { "title": "...", "description": "...", "dueDate": "..." },
-  "extractedReminder": { "title": "...", "date": "...", "time": "..." },
+  "extractedReminder": { "title": "...", "date": "YYYY-MM-DD", "time": "HH:mm" },
   "completedTaskId": "..."
 }`;
 

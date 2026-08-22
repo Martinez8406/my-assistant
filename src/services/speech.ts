@@ -46,6 +46,7 @@ let currentAudio: HTMLAudioElement | null = null;
 let currentAudioUrl: string | null = null;
 let recognitionSessionId = 0;
 let recognitionStopRequested = false;
+let flushActiveRecognition: (() => void) | null = null;
 
 // Pre-load voices for browser TTS fallback
 if (typeof window !== 'undefined' && window.speechSynthesis) {
@@ -142,6 +143,11 @@ export function startSpeechRecognition(
   // Free playback path — TTS and recognition share the audio stack on Windows.
   stopSpeaking();
 
+  if (flushActiveRecognition) {
+    flushActiveRecognition();
+    flushActiveRecognition = null;
+  }
+
   recognitionStopRequested = true;
   recognitionSessionId += 1;
   if (recognitionInstance) {
@@ -158,7 +164,8 @@ export function startSpeechRecognition(
   const sessionId = ++recognitionSessionId;
   recognitionStopRequested = false;
 
-  let gotFinal = false;
+  let submitted = false;
+  let finished = false;
   let startedOnce = false;
   let committed = '';
   let pending = '';
@@ -166,29 +173,44 @@ export function startSpeechRecognition(
 
   const recognition = new SpeechRec();
   recognition.lang = 'pl-PL';
-  // Single-utterance mode is more reliable than continuous on Chrome/Edge.
+  // Restart-on-end is more reliable than continuous on Chrome/Edge.
   recognition.continuous = false;
   recognition.interimResults = true;
   recognition.maxAlternatives = 1;
 
+  const submitIfAny = (): boolean => {
+    const text = `${committed} ${pending}`.replace(/\s+/g, ' ').trim();
+    if (submitted) return false;
+    submitted = true;
+    recognitionStopRequested = true;
+    if (text) {
+      onFinal(text);
+      return true;
+    }
+    return false;
+  };
+
   const finish = () => {
+    if (finished) return;
+    finished = true;
+    if (flushActiveRecognition === flush) {
+      flushActiveRecognition = null;
+    }
     if (recognitionInstance === recognition) {
       recognitionInstance = null;
     }
     onEnd();
   };
 
-  const submitIfAny = (): boolean => {
-    const text = `${committed} ${pending}`.replace(/\s+/g, ' ').trim();
-    if (!text || gotFinal) return false;
-    gotFinal = true;
-    recognitionStopRequested = true;
-    onFinal(text);
-    return true;
+  const flush = () => {
+    submitIfAny();
+    finish();
   };
 
+  flushActiveRecognition = flush;
+
   const tryStart = () => {
-    if (sessionId !== recognitionSessionId || recognitionStopRequested || gotFinal) {
+    if (sessionId !== recognitionSessionId || recognitionStopRequested || submitted) {
       return;
     }
     try {
@@ -212,7 +234,7 @@ export function startSpeechRecognition(
   };
 
   recognition.onresult = (event: SpeechRecognitionEvent) => {
-    if (sessionId !== recognitionSessionId || gotFinal) return;
+    if (sessionId !== recognitionSessionId || submitted) return;
 
     let interim = '';
     let finals = '';
@@ -230,11 +252,6 @@ export function startSpeechRecognition(
       committed = `${committed} ${finals}`.replace(/\s+/g, ' ').trim();
       pending = '';
       onInterim(committed);
-      try {
-        recognition.stop();
-      } catch {}
-      submitIfAny();
-      return;
     }
 
     if (interim) {
@@ -279,18 +296,14 @@ export function startSpeechRecognition(
   recognition.onend = () => {
     if (sessionId !== recognitionSessionId) return;
 
-    // Chrome often ends before marking isFinal — use whatever we heard.
-    if (submitIfAny()) {
+    if (recognitionStopRequested || submitted) {
+      submitIfAny();
       finish();
       return;
     }
 
-    if (!recognitionStopRequested && !gotFinal) {
-      window.setTimeout(tryStart, 280);
-      return;
-    }
-
-    finish();
+    // Keep listening while the mic is held — Chrome often ends after a pause.
+    window.setTimeout(tryStart, 180);
   };
 
   recognitionInstance = recognition;
@@ -304,13 +317,30 @@ export function startSpeechRecognition(
 
 export function stopSpeechRecognition() {
   recognitionStopRequested = true;
-  recognitionSessionId += 1;
+  const sessionAtStop = recognitionSessionId;
+
+  const flushNow = () => {
+    if (flushActiveRecognition) {
+      flushActiveRecognition();
+      flushActiveRecognition = null;
+    }
+  };
+
   if (recognitionInstance) {
     try {
       recognitionInstance.stop();
-    } catch {}
-    recognitionInstance = null;
+    } catch {
+      flushNow();
+      return;
+    }
+    window.setTimeout(() => {
+      if (sessionAtStop !== recognitionSessionId) return;
+      flushNow();
+    }, 900);
+    return;
   }
+
+  flushNow();
 }
 
 function pickPolishVoice(): SpeechSynthesisVoice | undefined {

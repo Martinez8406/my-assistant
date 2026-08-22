@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { DatabaseSliderBar } from './components/DatabaseSliderBar';
@@ -36,11 +36,20 @@ import {
   updateTaskStatusOnServer,
   deleteTaskFromServer,
   saveReminderToServer,
+  updateReminderOnServer,
   deleteReminderFromServer,
   saveMessageToServer,
   saveCallLogToServer,
   saveSettingToServer,
+  sendPresenceToServer,
+  sendLeavingPresence,
 } from './services/apiSync';
+import {
+  isReminderDue,
+  requestReminderNotifications,
+  showDesktopReminder,
+  snoozeReminderByMinutes,
+} from './utils/reminderSchedule';
 
 const INITIAL_MEMORIES: MemoryItem[] = [
   {
@@ -178,6 +187,13 @@ export default function App() {
   const [drawerInitialTab, setDrawerInitialTab] = useState<'memories' | 'tasks' | 'reminders' | 'calls'>('memories');
   const [triggeredReminder, setTriggeredReminder] = useState<ReminderItem | null>(null);
   const [remainingBusyTime, setRemainingBusyTime] = useState<string>('');
+  const remindersRef = useRef(reminders);
+  const triggeredReminderRef = useRef(triggeredReminder);
+  const voiceEnabledRef = useRef(voiceEnabled);
+  const firedReminderIdsRef = useRef<Set<string>>(new Set());
+  remindersRef.current = reminders;
+  triggeredReminderRef.current = triggeredReminder;
+  voiceEnabledRef.current = voiceEnabled;
 
   // Initial load and periodic cross-device sync from PostgreSQL
   const syncStateFromDatabase = useCallback(() => {
@@ -224,15 +240,27 @@ export default function App() {
 
   useEffect(() => {
     syncStateFromDatabase();
-    // Re-sync on window focus (when switching between apps or devices)
     window.addEventListener('focus', syncStateFromDatabase);
-    // Background polling every 8 seconds for multi-device sync
     const interval = setInterval(syncStateFromDatabase, 8000);
     return () => {
       window.removeEventListener('focus', syncStateFromDatabase);
       clearInterval(interval);
     };
   }, [syncStateFromDatabase]);
+
+  useEffect(() => {
+    const ping = () => {
+      void sendPresenceToServer(remindersRef.current);
+    };
+    ping();
+    const interval = setInterval(ping, 8000);
+    const onPageHide = () => sendLeavingPresence();
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, []);
 
   // Sync to localStorage
   useEffect(() => {
@@ -302,6 +330,51 @@ export default function App() {
     saveMessageToServer(sysMsg);
   };
 
+  const fireReminder = useCallback((reminder: ReminderItem) => {
+    if (firedReminderIdsRef.current.has(reminder.id)) return;
+    firedReminderIdsRef.current.add(reminder.id);
+
+    const triggered: ReminderItem = { ...reminder, status: 'triggered' };
+    setReminders((prev) => prev.map((item) => (item.id === reminder.id ? triggered : item)));
+    setTriggeredReminder(triggered);
+    updateReminderOnServer(reminder.id, { status: 'triggered' });
+    showDesktopReminder(triggered);
+    void fetch('/api/phone-alerts/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(reminder),
+    }).catch(() => {
+      // Phone push is best-effort; in-app alert still shows.
+    });
+
+    const sysMsg: ChatMessage = {
+      id: 'sys_rem_' + Date.now(),
+      sender: 'system',
+      text: `Przypomnienie: ${reminder.title} (${reminder.time})`,
+      timestamp: new Date().toISOString(),
+    };
+    setMessages((prev) => [...prev, sysMsg]);
+    saveMessageToServer(sysMsg);
+
+    if (voiceEnabledRef.current) {
+      speakText(`Przypomnienie. ${reminder.title}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    const tick = () => {
+      if (triggeredReminderRef.current) return;
+      const due = remindersRef.current.find(
+        (reminder) => isReminderDue(reminder) && !firedReminderIdsRef.current.has(reminder.id)
+      );
+      if (due) fireReminder(due);
+    };
+
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [fireReminder]);
+
   // Main message processor
   const handleSendMessage = useCallback(
     async (text: string) => {
@@ -343,6 +416,8 @@ export default function App() {
         if (result.newReminder) {
           setReminders((prev) => [...prev, result.newReminder!]);
           saveReminderToServer(result.newReminder!);
+          requestReminderNotifications();
+          void sendPresenceToServer([result.newReminder!]);
         }
 
         if (result.completedTaskId) {
@@ -396,51 +471,68 @@ export default function App() {
     [memories, tasks, reminders, messages, voiceEnabled]
   );
 
-  // Toggle Microphone recording
-  const handleToggleListening = () => {
-    if (isListening) {
-      stopSpeechRecognition();
-      setIsListening(false);
-      setStatus('ready');
-      playListenStopSound();
-    } else {
-      // Stop any TTS first — playing audio often kills Chrome SpeechRecognition.
-      stopSpeaking();
-      setInterimTranscript('');
-      const started = startSpeechRecognition(
-        (interim) => {
-          setInterimTranscript(interim);
-        },
-        (final) => {
-          setIsListening(false);
-          setStatus('ready');
-          playListenStopSound();
-          if (final.trim()) {
-            handleSendMessage(final.trim());
-          }
-        },
-        () => {
-          setIsListening(true);
-          setStatus('listening');
-          // No beep here — AudioContext tones often abort Chrome SpeechRecognition.
-        },
-        () => {
-          setIsListening(false);
-          setStatus((prev) => (prev === 'listening' ? 'ready' : prev));
-        },
-        (err) => {
-          console.warn('Speech recognition error:', err);
-          setIsListening(false);
-          setStatus('ready');
-          addSystemMessage(err);
-        }
-      );
+  const micHoldRef = useRef(false);
+  const listenSessionRef = useRef(0);
+  const isListeningRef = useRef(isListening);
+  isListeningRef.current = isListening;
 
-      if (!started) {
+  const handleStartListening = useCallback(() => {
+    if (micHoldRef.current || isThinking) return;
+    micHoldRef.current = true;
+    const session = ++listenSessionRef.current;
+
+    // Stop any TTS first — playing audio often kills Chrome SpeechRecognition.
+    stopSpeaking();
+    setInterimTranscript('');
+    const started = startSpeechRecognition(
+      (interim) => {
+        if (listenSessionRef.current !== session) return;
+        setInterimTranscript(interim);
+      },
+      (final) => {
+        if (final.trim()) {
+          handleSendMessage(final.trim());
+        }
+        if (listenSessionRef.current !== session) return;
+        micHoldRef.current = false;
+        setIsListening(false);
+        setStatus('ready');
+        playListenStopSound();
+      },
+      () => {
+        if (listenSessionRef.current !== session) return;
+        setIsListening(true);
+        setStatus('listening');
+      },
+      () => {
+        if (listenSessionRef.current !== session) return;
+        micHoldRef.current = false;
+        setIsListening(false);
+        setStatus((prev) => (prev === 'listening' ? 'ready' : prev));
+      },
+      (err) => {
+        console.warn('Speech recognition error:', err);
+        if (listenSessionRef.current !== session) return;
+        micHoldRef.current = false;
+        setIsListening(false);
+        setStatus('ready');
+        addSystemMessage(err);
+      }
+    );
+
+    if (!started) {
+      if (listenSessionRef.current === session) {
+        micHoldRef.current = false;
         setIsListening(false);
       }
     }
-  };
+  }, [handleSendMessage, isThinking]);
+
+  const handleStopListening = useCallback(() => {
+    if (!micHoldRef.current && !isListeningRef.current) return;
+    micHoldRef.current = false;
+    stopSpeechRecognition();
+  }, []);
 
   // Toggle Task Completion
   const handleToggleTask = (taskId: string) => {
@@ -498,10 +590,37 @@ export default function App() {
   const handleDeleteReminder = (reminderId: string) => {
     setReminders((prev) => prev.filter((r) => r.id !== reminderId));
     deleteReminderFromServer(reminderId);
+    firedReminderIdsRef.current.delete(reminderId);
+    if (triggeredReminderRef.current?.id === reminderId) {
+      setTriggeredReminder(null);
+    }
   };
 
   const handleTestReminder = (reminder: ReminderItem) => {
     setTriggeredReminder(reminder);
+  };
+
+  const handleDismissReminder = () => {
+    const reminder = triggeredReminderRef.current;
+    setTriggeredReminder(null);
+    if (!reminder || reminder.status === 'active') return;
+    const dismissed: ReminderItem = { ...reminder, status: 'dismissed' };
+    setReminders((prev) => prev.map((item) => (item.id === reminder.id ? dismissed : item)));
+    updateReminderOnServer(reminder.id, { status: 'dismissed' });
+  };
+
+  const handleSnoozeReminder = () => {
+    const reminder = triggeredReminderRef.current;
+    setTriggeredReminder(null);
+    if (!reminder) return;
+    firedReminderIdsRef.current.delete(reminder.id);
+    const snoozed = snoozeReminderByMinutes(reminder, 5);
+    setReminders((prev) => prev.map((item) => (item.id === reminder.id ? snoozed : item)));
+    updateReminderOnServer(reminder.id, {
+      status: 'active',
+      date: snoozed.date,
+      time: snoozed.time,
+    });
   };
 
   // Activate Busy Mode
@@ -624,7 +743,8 @@ export default function App() {
             onSendMessage={handleSendMessage}
             isListening={isListening}
             interimTranscript={interimTranscript}
-            onToggleListening={handleToggleListening}
+            onMicHoldStart={handleStartListening}
+            onMicHoldEnd={handleStopListening}
             status={status}
             disabled={isThinking}
           />
@@ -664,13 +784,8 @@ export default function App() {
       {/* Reminder Alert Banner */}
       <ReminderAlert
         activeReminder={triggeredReminder}
-        onDismiss={() => setTriggeredReminder(null)}
-        onSnooze={() => {
-          setTriggeredReminder(null);
-          setTimeout(() => {
-            if (triggeredReminder) setTriggeredReminder(triggeredReminder);
-          }, 300000);
-        }}
+        onDismiss={handleDismissReminder}
+        onSnooze={handleSnoozeReminder}
       />
     </div>
   );

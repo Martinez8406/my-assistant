@@ -1,12 +1,13 @@
-import React, { useState, useRef } from 'react';
-import { Mic, MicOff, ArrowUp } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { Mic, ArrowUp } from 'lucide-react';
 import { AssistantStatus } from '../types';
 
 interface InputControlProps {
   onSendMessage: (text: string) => void;
   isListening: boolean;
   interimTranscript: string;
-  onToggleListening: () => void;
+  onMicHoldStart: () => void;
+  onMicHoldEnd: () => void;
   status: AssistantStatus;
   disabled?: boolean;
 }
@@ -15,11 +16,46 @@ export const InputControl: React.FC<InputControlProps> = ({
   onSendMessage,
   isListening,
   interimTranscript,
-  onToggleListening,
+  onMicHoldStart,
+  onMicHoldEnd,
   disabled = false,
 }) => {
   const [inputText, setInputText] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const holdingRef = useRef(false);
+  const onMicHoldStartRef = useRef(onMicHoldStart);
+  const onMicHoldEndRef = useRef(onMicHoldEnd);
+  onMicHoldStartRef.current = onMicHoldStart;
+  onMicHoldEndRef.current = onMicHoldEnd;
+
+  const endHold = () => {
+    if (!holdingRef.current) return;
+    holdingRef.current = false;
+    onMicHoldEndRef.current();
+  };
+
+  const startHold = () => {
+    if (disabled || holdingRef.current) return;
+    holdingRef.current = true;
+    onMicHoldStartRef.current();
+  };
+
+  useEffect(() => {
+    const release = () => {
+      if (!holdingRef.current) return;
+      holdingRef.current = false;
+      onMicHoldEndRef.current();
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      window.removeEventListener('blur', release);
+      release();
+    };
+  }, []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -31,6 +67,35 @@ export const InputControl: React.FC<InputControlProps> = ({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       handleSubmit(e);
+    }
+  };
+
+  const handleMicPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    startHold();
+  };
+
+  const handleMicPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    endHold();
+  };
+
+  const handleMicKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.repeat) return;
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      startHold();
+    }
+  };
+
+  const handleMicKeyUp = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      endHold();
     }
   };
 
@@ -46,7 +111,9 @@ export const InputControl: React.FC<InputControlProps> = ({
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-red-500"></span>
               </span>
               <span className="font-medium">
-                {interimTranscript ? `„${interimTranscript}”` : 'Mów teraz, asystent słucha...'}
+                {interimTranscript
+                  ? `„${interimTranscript}”`
+                  : 'Mów teraz — puść mikrofon, aby wysłać'}
               </span>
             </div>
           </div>
@@ -55,23 +122,25 @@ export const InputControl: React.FC<InputControlProps> = ({
         {/* Input Bar & Controls */}
         <form onSubmit={handleSubmit} className="relative flex items-center">
           <div className="relative flex flex-1 items-center bg-[#f7f5f2] border border-[#e8e4df] rounded-full pl-5 pr-2.5 py-1.5 shadow-2xs focus-within:ring-1 focus-within:ring-[#1a1a1a] transition-all">
-            {/* Mic Toggle inside Pill */}
             <button
               type="button"
               id="voice-mic-button"
-              onClick={onToggleListening}
-              className={`mr-3 flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${
+              disabled={disabled}
+              onPointerDown={handleMicPointerDown}
+              onPointerUp={handleMicPointerUp}
+              onPointerCancel={handleMicPointerUp}
+              onKeyDown={handleMicKeyDown}
+              onKeyUp={handleMicKeyUp}
+              onContextMenu={(e) => e.preventDefault()}
+              className={`mr-3 flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition select-none touch-none ${
                 isListening
-                  ? 'bg-red-500 text-white shadow-xs animate-pulse'
-                  : 'text-[#8c857d] hover:text-[#1a1a1a]'
-              }`}
-              title={isListening ? 'Zatrzymaj nagrywanie' : 'Mów do asystenta'}
+                  ? 'bg-red-500 text-white shadow-xs animate-pulse scale-110'
+                  : 'text-[#8c857d] hover:text-[#1a1a1a] active:scale-95'
+              } ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
+              title="Przytrzymaj, aby mówić"
+              aria-pressed={isListening}
             >
-              {isListening ? (
-                <MicOff className="h-4 w-4" />
-              ) : (
-                <Mic className="h-4 w-4" />
-              )}
+              <Mic className="h-4 w-4 pointer-events-none" />
             </button>
 
             {/* Input field */}
@@ -86,7 +155,7 @@ export const InputControl: React.FC<InputControlProps> = ({
               placeholder={
                 isListening
                   ? 'Słucham Twojego głosu...'
-                  : 'Powiedz coś lub wpisz polecenie...'
+                  : 'Przytrzymaj mikrofon albo wpisz polecenie...'
               }
               className="w-full bg-transparent text-base text-[#1a1a1a] placeholder:text-[#c8c2bc] outline-none py-2.5 font-sans"
             />
@@ -109,7 +178,7 @@ export const InputControl: React.FC<InputControlProps> = ({
 
         {/* Footer Minimalist Hint */}
         <div className="mt-2.5 flex items-center justify-between px-4 text-[10px] tracking-widest uppercase text-[#8c857d]">
-          <span>Wciśnij mikrofon, aby mówić</span>
+          <span>Przytrzymaj mikrofon, aby mówić</span>
           <span>My Assistant</span>
         </div>
       </div>

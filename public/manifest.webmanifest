@@ -1,0 +1,10 @@
+{
+  "name": "My Assistant",
+  "short_name": "Asystent",
+  "description": "Osobisty asystent — pamięć, zadania i przypomnienia.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fdfcfb",
+  "theme_color": "#1a1a1a",
+  "lang": "pl"
+}

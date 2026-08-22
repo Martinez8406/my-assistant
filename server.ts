@@ -5,6 +5,18 @@ import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
 import { getDb, schema } from './src/db';
 import { eq, desc } from 'drizzle-orm';
+import {
+  getCachedReminder,
+  getPhoneAlertInfo,
+  noteClientLeaving,
+  noteClientPresence,
+  removeCachedReminder,
+  notifyReminderOnPhone,
+  sendPhonePush,
+  startReminderDispatcher,
+  upsertCachedReminder,
+} from './src/server/reminderAlerts';
+import { ReminderItem } from './src/types';
 
 dotenv.config();
 
@@ -299,22 +311,73 @@ app.delete('/api/tasks/:id', async (req, res) => {
 // Create Reminder
 app.post('/api/reminders', async (req, res) => {
   try {
-    const { id, title, date, time } = req.body;
+    const { id, title, date, time, status, createdAt } = req.body;
     const remId = id || 'rem_' + Date.now();
     if (process.env.DATABASE_URL) {
       const db = getDb();
-      await db.insert(schema.reminders).values({
-        id: remId,
-        title,
-        date,
-        time,
-        status: 'active',
-        createdAt: new Date(),
-      });
+      await db
+        .insert(schema.reminders)
+        .values({
+          id: remId,
+          title,
+          date,
+          time,
+          status: status || 'active',
+          createdAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: schema.reminders.id,
+          set: {
+            title,
+            date,
+            time,
+            status: status || 'active',
+          },
+        });
     }
+    upsertCachedReminder({
+      id: remId,
+      title,
+      date,
+      time,
+      status: status || 'active',
+      createdAt: createdAt || new Date().toISOString(),
+    });
     res.json({ success: true, id: remId });
   } catch (error: any) {
     console.error('Error creating reminder:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Update Reminder
+app.patch('/api/reminders/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status, date, time, title } = req.body;
+    if (process.env.DATABASE_URL) {
+      const db = getDb();
+      const patch: Record<string, string> = {};
+      if (typeof status === 'string') patch.status = status;
+      if (typeof date === 'string') patch.date = date;
+      if (typeof time === 'string') patch.time = time;
+      if (typeof title === 'string') patch.title = title;
+      if (Object.keys(patch).length > 0) {
+        await db.update(schema.reminders).set(patch).where(eq(schema.reminders.id, id));
+      }
+    }
+    const current = getCachedReminder(id);
+    upsertCachedReminder({
+      id,
+      title: typeof title === 'string' ? title : current?.title || '',
+      date: typeof date === 'string' ? date : current?.date || '',
+      time: typeof time === 'string' ? time : current?.time || '',
+      status: (typeof status === 'string' ? status : current?.status || 'active') as ReminderItem['status'],
+      createdAt: current?.createdAt || new Date().toISOString(),
+    });
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Error updating reminder:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -327,11 +390,48 @@ app.delete('/api/reminders/:id', async (req, res) => {
       const db = getDb();
       await db.delete(schema.reminders).where(eq(schema.reminders.id, id));
     }
+    removeCachedReminder(id);
     res.json({ success: true });
   } catch (error: any) {
     console.error('Error deleting reminder:', error);
     res.status(500).json({ error: error.message });
   }
+});
+
+app.post('/api/presence', (req, res) => {
+  if (req.body?.leaving) {
+    noteClientLeaving();
+  } else {
+    const reminders = Array.isArray(req.body?.reminders) ? req.body.reminders : [];
+    noteClientPresence(reminders);
+  }
+  res.json({ success: true });
+});
+
+app.get('/api/phone-alerts', (_req, res) => {
+  res.json(getPhoneAlertInfo());
+});
+
+app.post('/api/phone-alerts/test', async (_req, res) => {
+  const ok = await sendPhonePush('Przypomnienie', 'Test alarmu na zablokowanym telefonie');
+  res.json({ success: ok, ...getPhoneAlertInfo() });
+});
+
+app.post('/api/phone-alerts/notify', async (req, res) => {
+  const reminder = req.body || {};
+  if (!reminder.id || !reminder.title) {
+    res.status(400).json({ error: 'Brak przypomnienia' });
+    return;
+  }
+  const ok = await notifyReminderOnPhone({
+    id: reminder.id,
+    title: reminder.title,
+    date: reminder.date || '',
+    time: reminder.time || '',
+    status: reminder.status || 'active',
+    createdAt: reminder.createdAt || new Date().toISOString(),
+  });
+  res.json({ success: ok });
 });
 
 // Save Chat Message
@@ -457,7 +557,7 @@ Przeanalizuj wypowiedź użytkownika i wybierz jedną z głównych intencji:
 3. "ADD_TASK" - użytkownik dodaje zadanie ("Dodaj zadanie...", "Muszę wysłać...", "Do zrobienia:...")
 4. "LIST_TASKS" - użytkownik pyta o zadania ("Jakie mam zadania?", "Co mam do zrobienia?")
 5. "COMPLETE_TASK" - użytkownik informuje o wykonaniu zadania ("Zrobiłem zadanie...", "Oznacz jako wykonane...")
-6. "ADD_REMINDER" - użytkownik prosi o przypomnienie ("Przypomnij mi jutro o 10...", "Przypomnij mi za godzinę...")
+6. "ADD_REMINDER" - użytkownik prosi o przypomnienie LUB alarm ("Przypomnij mi jutro o 10...", "Ustaw alarm na 14:00", "Zbudź mnie za 10 minut")
 7. "DAY_SUMMARY" - użytkownik pyta o plan dnia ("Co mam dzisiaj?", "Co mam jutro?", "Jaki mam plan?")
 8. "GENERAL_CHAT" - powitanie, proste pytanie, podziękowanie ("Cześć", "Dzięki", "Kim jesteś?")
 
@@ -486,8 +586,8 @@ Zwróć odpowiedź w czystym formacie JSON o schemacie:
   } (opcjonalnie),
   "extractedReminder": {
     "title": "Treść przypomnienia (jeśli ADD_REMINDER)",
-    "date": "Data przypomnienia (np. 'jutro', '2026-08-17', 'dzisiaj')",
-    "time": "Godzina (np. '09:00', '10:30', '15:00')"
+    "date": "Data w formacie YYYY-MM-DD (przelicz 'dzisiaj'/'jutro' na konkretną datę względem currentTime)",
+    "time": "Godzina w formacie HH:mm (np. '09:00', '10:30', '15:00')"
   } (opcjonalnie),
   "completedTaskId": "ID zadania do oznaczenia jako wykonane (jeśli COMPLETE_TASK)" (opcjonalnie)
 }`;
@@ -670,6 +770,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`My Assistant Server running on http://localhost:${PORT}`);
+    startReminderDispatcher();
   });
 }
 
