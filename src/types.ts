@@ -37,7 +37,7 @@ export interface CallLogItem {
   transcript: Array<{ speaker: 'caller' | 'assistant'; text: string }>;
 }
 
-export type ActionTagType = 'memory_added' | 'task_added' | 'task_completed' | 'reminder_added' | 'call_summary' | 'day_summary';
+export type ActionTagType = 'memory_added' | 'task_added' | 'task_completed' | 'reminder_added' | 'reminder_updated' | 'call_summary' | 'day_summary';
 
 export interface ActionMetadata {
   type: ActionTagType;
@@ -61,7 +61,7 @@ export interface BusyState {
 
 export type AssistantStatus = 'ready' | 'listening' | 'thinking' | 'speaking' | 'busy';
 
-export type VoiceNoteType = 'MEMORY' | 'TASK' | 'REMINDER' | 'TASK_COMPLETE' | 'REPLY';
+export type VoiceNoteType = 'MEMORY' | 'TASK' | 'REMINDER' | 'REMINDER_UPDATE' | 'TASK_COMPLETE' | 'REPLY';
 
 export interface VoiceMappedNote {
   type: VoiceNoteType;
@@ -74,6 +74,8 @@ export interface VoiceMappedNote {
     date?: string;
     time?: string;
     taskId?: string;
+    reminderId?: string;
+    append?: string;
     item?: string;
   };
 }

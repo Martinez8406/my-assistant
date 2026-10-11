@@ -442,6 +442,28 @@ export default function App() {
       requestReminderNotifications();
       void sendPresenceToServer(remindersToAdd);
     }
+    if (result.updatedReminders?.length) {
+      const updates = result.updatedReminders;
+      setReminders((prev) =>
+        prev.map((reminder) => {
+          const update = updates.find((item) => item.id === reminder.id);
+          return update ? { ...reminder, ...update.patch, status: update.patch.status || 'active' } : reminder;
+        })
+      );
+      updates.forEach((update) => {
+        firedReminderIdsRef.current.delete(update.id);
+        updateReminderOnServer(update.id, { ...update.patch, status: update.patch.status || 'active' });
+      });
+      requestReminderNotifications();
+      void sendPresenceToServer(
+        remindersRef.current
+          .map((reminder) => {
+            const update = updates.find((item) => item.id === reminder.id);
+            return update ? { ...reminder, ...update.patch, status: update.patch.status || 'active' } : reminder;
+          })
+          .filter((reminder) => reminder.status === 'active')
+      );
+    }
     if (completedIds.length) {
       const doneAt = new Date().toISOString();
       setTasks((prev) =>
@@ -552,7 +574,12 @@ export default function App() {
         }
 
         persistAssistantResult(
-          materializeVoiceNotes(categorized.notes, tasksRef.current, categorized.reply)
+          materializeVoiceNotes(
+            categorized.notes,
+            tasksRef.current,
+            categorized.reply,
+            remindersRef.current
+          )
         );
       } catch (err) {
         console.error('Voice categorize failed:', err);

@@ -1,5 +1,5 @@
 import { MemoryItem, TaskItem, ReminderItem, ChatMessage, ActionMetadata, VoiceMappedNote } from '../types';
-import { formatAssistantClock, formatDateYMD, formatDueLabel, normalizeReminderSchedule, padTime, parseRelativeOffsetMs, resolveDueDateFromText, resolveTimeFromText } from '../utils/reminderSchedule';
+import { appendReminderTitle, formatAssistantClock, formatDateYMD, formatDueLabel, foldPl, matchReminder, normalizeReminderSchedule, padTime, parseRelativeOffsetMs, resolveDueDateFromText, resolveTimeFromText } from '../utils/reminderSchedule';
 
 export interface ProcessResult {
   reply: string;
@@ -12,6 +12,10 @@ export interface ProcessResult {
   newReminders?: ReminderItem[];
   completedTaskId?: string;
   completedTaskIds?: string[];
+  updatedReminders?: Array<{
+    id: string;
+    patch: Partial<Pick<ReminderItem, 'title' | 'date' | 'time' | 'status'>>;
+  }>;
   actionMeta?: ActionMetadata;
 }
 
@@ -37,15 +41,98 @@ function matchTaskId(tasks: TaskItem[], note: VoiceMappedNote): string | undefin
   return found?.id;
 }
 
+function applyReminderPatch(
+  found: ReminderItem,
+  input: { date?: string; time?: string; append?: string; originalInput: string }
+): {
+  reminder: ReminderItem;
+  update: { id: string; patch: Partial<Pick<ReminderItem, 'title' | 'date' | 'time' | 'status'>> };
+  reply: string;
+} {
+  let date = found.date;
+  let time = found.time;
+  const relativeMs = parseRelativeOffsetMs(input.originalInput);
+  if (relativeMs !== null) {
+    const due = new Date(Date.now() + relativeMs);
+    date = formatDateYMD(due);
+    time = padTime(`${due.getHours()}:${due.getMinutes()}`);
+  } else {
+    const nextDate = resolveDueDateFromText(input.originalInput) || input.date;
+    const nextTime = resolveTimeFromText(input.originalInput) || input.time;
+    if (nextDate && nextTime) {
+      const schedule = normalizeReminderSchedule(nextDate, nextTime);
+      date = schedule.date;
+      time = schedule.time;
+    } else if (nextDate) {
+      date = normalizeReminderSchedule(nextDate, time).date;
+    } else if (nextTime) {
+      time = padTime(nextTime);
+    }
+  }
+
+  const title = appendReminderTitle(found.title, input.append || '');
+  const reminder: ReminderItem = { ...found, title, date, time, status: 'active' };
+  const moved = date !== found.date || time !== found.time;
+  const parts = [
+    moved ? `Przesunąłem alarm na ${date} o ${time}` : '',
+    input.append ? `Dopisałem do przypomnienia` : '',
+  ].filter(Boolean);
+  const reply = `${parts.join('. ') || 'Zaktualizowałem przypomnienie'}: „${title}”.`;
+
+  return {
+    reminder,
+    update: { id: found.id, patch: { title, date, time, status: 'active' } },
+    reply,
+  };
+}
+
+function isReminderUpdateCommand(text: string): boolean {
+  const folded = foldPl(text);
+  return (
+    /\b(przesun|przesunac|przeloz|zmien (godzine|termin|date|alarm|przypomnienie))\b/.test(folded) ||
+    /\b(dopisz|uzupelnij)\b/.test(folded) ||
+    /\bdodaj do (tego )?(przypomnienia|alarmu)\b/.test(folded)
+  );
+}
+
+function extractAppendText(text: string): string {
+  if (!/\b(dopisz|uzupełnij|dodaj do (?:tego )?(?:przypomnienia|alarmu))\b/i.test(text)) {
+    return '';
+  }
+  const afterZe = text.match(/\b(?:że|żeby)\s+(.+)/i);
+  const raw = afterZe?.[1] || text.replace(/^.*?(?:dopisz|uzupełnij|dodaj do (?:tego )?(?:przypomnienia|alarmu))\s*/i, '');
+  return raw
+    .replace(/^(do\s+(?:przypomnienia|alarmu)\s*)/i, '')
+    .replace(/^(o\s+)/i, '')
+    .replace(/\b(dzisiaj|dziś|jutro|pojutrze)\b/gi, '')
+    .replace(/\b(?:o|na)\s+\d{1,2}(?::\d{2})?\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function reminderUpdateQuery(text: string): string {
+  return foldPl(text)
+    .replace(
+      /\b(przesun|przesunac|przeloz|zmien|dopisz|uzupelnij|dodaj do|tego|przypomnienie|przypomnienia|alarm|alarmu|godzine|termin|na|o|ze|zeby)\b/g,
+      ' '
+    )
+    .replace(/\b(dzisiaj|dzis|jutro|pojutrze)\b/g, ' ')
+    .replace(/\b\d{1,2}([:.]\d{2})?\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function materializeVoiceNotes(
   notes: VoiceMappedNote[],
   tasks: TaskItem[],
-  replyFallback: string
+  replyFallback: string,
+  reminders: ReminderItem[] = []
 ): ProcessResult {
   const newMemories: MemoryItem[] = [];
   const newTasks: TaskItem[] = [];
   const newReminders: ReminderItem[] = [];
   const completedTaskIds: string[] = [];
+  const updatedReminders: ProcessResult['updatedReminders'] = [];
   let actionMeta: ActionMetadata | undefined;
   let intent = 'GENERAL_CHAT';
 
@@ -92,6 +179,25 @@ export function materializeVoiceNotes(
       actionMeta = { type: 'reminder_added', title: 'Ustawiono przypomnienie', data: reminder };
     }
 
+    if (note.type === 'REMINDER_UPDATE') {
+      const found = matchReminder(reminders, note.content, note.metadata?.reminderId);
+      if (found) {
+        const next = applyReminderPatch(found, {
+          date: note.metadata?.date,
+          time: note.metadata?.time,
+          append: note.metadata?.append,
+          originalInput: `${note.content} ${note.metadata?.date || ''} ${note.metadata?.time || ''} ${note.metadata?.append || ''}`,
+        });
+        updatedReminders.push(next.update);
+        intent = 'UPDATE_REMINDER';
+        actionMeta = {
+          type: 'reminder_updated',
+          title: 'Zaktualizowano przypomnienie',
+          data: next.reminder,
+        };
+      }
+    }
+
     if (note.type === 'TASK_COMPLETE') {
       const taskId = matchTaskId(tasks, note);
       if (taskId && !completedTaskIds.includes(taskId)) {
@@ -116,6 +222,7 @@ export function materializeVoiceNotes(
     newReminders,
     completedTaskId: completedTaskIds[0],
     completedTaskIds,
+    updatedReminders: updatedReminders.length ? updatedReminders : undefined,
     actionMeta,
   };
 }
@@ -148,7 +255,7 @@ export async function processAssistantMessage(
     if (response.ok) {
       const data = await response.json();
       if (!data.useFallback && data.reply) {
-        return handleGeminiResponse(data, userText);
+        return handleGeminiResponse(data, userText, reminders);
       }
     }
   } catch (err) {
@@ -209,11 +316,49 @@ function buildReminderResult(title: string, date: string, time: string): Process
   };
 }
 
-function handleGeminiResponse(data: any, originalInput: string): ProcessResult {
+function handleGeminiResponse(data: any, originalInput: string, reminders: ReminderItem[] = []): ProcessResult {
   const result: ProcessResult = {
     reply: sanitizeMemoryReply(String(data.reply || '')),
     intent: data.intent || 'GENERAL_CHAT',
   };
+
+  const updatePayload = data.extractedReminderUpdate || {};
+  const wantsUpdate =
+    data.intent === 'UPDATE_REMINDER' ||
+    Boolean(updatePayload.append || updatePayload.reminderId || updatePayload.query) ||
+    isReminderUpdateCommand(originalInput);
+
+  if (wantsUpdate) {
+    const found = matchReminder(
+      reminders,
+      updatePayload.query || updatePayload.title || reminderUpdateQuery(originalInput),
+      updatePayload.reminderId
+    );
+    if (found) {
+      const next = applyReminderPatch(found, {
+        date: updatePayload.date || data.extractedReminder?.date,
+        time: updatePayload.time || data.extractedReminder?.time,
+        append: updatePayload.append,
+        originalInput,
+      });
+      result.intent = 'UPDATE_REMINDER';
+      result.updatedReminders = [next.update];
+      result.actionMeta = {
+        type: 'reminder_updated',
+        title: 'Zaktualizowano przypomnienie',
+        data: next.reminder,
+      };
+      if (!result.reply || result.reply === 'Przyjąłem.') {
+        result.reply = next.reply;
+      }
+    } else {
+      result.intent = 'UPDATE_REMINDER';
+      result.reply =
+        result.reply && result.reply !== 'Przyjąłem.'
+          ? result.reply
+          : 'Nie znalazłem takiego przypomnienia. Powiedz które przesunąć albo do którego dopisać.';
+    }
+  }
 
   if (data.extractedMemory?.content) {
     const memory: MemoryItem = {
@@ -251,7 +396,7 @@ function handleGeminiResponse(data: any, originalInput: string): ProcessResult {
     };
   }
 
-  if (data.extractedReminder?.title) {
+  if (data.extractedReminder?.title && result.intent !== 'UPDATE_REMINDER') {
     const relativeMs = parseRelativeOffsetMs(originalInput);
     const relativeDue = relativeMs !== null ? new Date(Date.now() + relativeMs) : null;
     const schedule = relativeDue
@@ -387,6 +532,31 @@ export function processLocalAssistantMessage(
         type: 'task_added',
         title: 'Dodano zadanie',
         data: newTask,
+      },
+    };
+  }
+
+  // Pattern 4a: Reschedule or append to an existing reminder
+  if (isReminderUpdateCommand(text)) {
+    const found = matchReminder(reminders, reminderUpdateQuery(text));
+    if (!found) {
+      return {
+        intent: 'UPDATE_REMINDER',
+        reply: 'Nie znalazłem takiego przypomnienia. Powiedz które przesunąć albo do którego dopisać.',
+      };
+    }
+    const next = applyReminderPatch(found, {
+      append: extractAppendText(text),
+      originalInput: text,
+    });
+    return {
+      intent: 'UPDATE_REMINDER',
+      reply: next.reply,
+      updatedReminders: [next.update],
+      actionMeta: {
+        type: 'reminder_updated',
+        title: 'Zaktualizowano przypomnienie',
+        data: next.reminder,
       },
     };
   }

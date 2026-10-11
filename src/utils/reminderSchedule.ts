@@ -51,7 +51,7 @@ const WEEKDAY_NAMES_PL = [
   'sobota',
 ];
 
-function foldPl(text: string): string {
+export function foldPl(text: string): string {
   return String(text || '')
     .toLowerCase()
     .replace(/ł/g, 'l')
@@ -313,6 +313,72 @@ export function requestReminderNotifications() {
   if (Notification.permission === 'default') {
     void Notification.requestPermission();
   }
+}
+
+export function matchReminder(
+  reminders: ReminderItem[],
+  query?: string,
+  reminderId?: string
+): ReminderItem | undefined {
+  const pool = reminders.filter((reminder) => reminder.status !== 'dismissed');
+  if (reminderId) {
+    const byId = pool.find((reminder) => reminder.id === reminderId);
+    if (byId) return byId;
+  }
+
+  const needle = foldPl(query || '')
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const active = pool.filter((reminder) => reminder.status === 'active');
+  if (!needle) {
+    if (active.length === 1) return active[0];
+    if (pool.length === 1) return pool[0];
+    return undefined;
+  }
+
+  const stop = new Set([
+    'przypomnienie',
+    'przypomnienia',
+    'alarm',
+    'alarmu',
+    'przesun',
+    'przeloz',
+    'dopisz',
+    'dodaj',
+    'zmien',
+    'godzine',
+    'termin',
+    'dzisiaj',
+    'dzis',
+    'jutro',
+    'pojutrze',
+  ]);
+  const words = needle.split(' ').filter((word) => word.length > 2 && !stop.has(word));
+  const scored = pool
+    .map((reminder) => {
+      const title = foldPl(reminder.title);
+      let score = 0;
+      if (title.includes(needle) || needle.includes(title)) score += 10;
+      for (const word of words) {
+        if (title.includes(word)) score += 3;
+      }
+      return { reminder, score };
+    })
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  return scored[0]?.reminder;
+}
+
+export function appendReminderTitle(title: string, extra: string): string {
+  const add = extra.replace(/\s+/g, ' ').trim();
+  const base = title.replace(/\s+/g, ' ').trim();
+  if (!add) return base;
+  if (foldPl(base).includes(foldPl(add))) return base;
+  const clipped = add.replace(/^[—–-]\s*/, '');
+  const body = clipped.charAt(0).toLowerCase() + clipped.slice(1);
+  return `${base.replace(/[. ]+$/, '')} — ${body}`;
 }
 
 export function showDesktopReminder(reminder: ReminderItem) {

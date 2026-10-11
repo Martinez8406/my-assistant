@@ -83,6 +83,30 @@ export function buildOpenAiVoiceTools() {
     {
       type: 'function' as const,
       function: {
+        name: 'updateReminder',
+        description:
+          'Przesuń istniejący alarm albo dopisz treść do przypomnienia. Nie twórz nowego. Używaj po: „przesuń alarm”, „przełóż przypomnienie”, „dopisz do przypomnienia”, „dodaj do tego przypomnienia”.',
+        parameters: {
+          type: 'object',
+          properties: {
+            query: {
+              type: 'string',
+              description: 'Fragment tytułu istniejącego przypomnienia, np. „mechanik”',
+            },
+            reminderId: { type: 'string', description: 'ID z listy kontekstu, jeśli znane' },
+            date: { type: 'string', description: 'Nowa data YYYY-MM-DD gdy przesuwasz' },
+            time: { type: 'string', description: 'Nowa godzina HH:mm gdy przesuwasz' },
+            append: {
+              type: 'string',
+              description: 'Tekst do dopisania do tytułu, bez powtarzania starego tytułu',
+            },
+          },
+        },
+      },
+    },
+    {
+      type: 'function' as const,
+      function: {
         name: 'completeTask',
         description: 'Oznacz istniejące zadanie jako wykonane.',
         parameters: {
@@ -142,6 +166,7 @@ MAPOWANIE INTENCJI → FUNKCJE:
 - „dodaj do pamięci…”, „zapamiętaj…”, „zapisz…” → addToMemory
 - „dodaj zadanie…”, „nowe zadanie…”, „do zrobienia…” → addTask
 - „ustaw przypomnienie…”, „przypomnij mi…”, „ustaw alarm…”, „zbudź mnie…” → addReminder
+- „przesuń alarm…”, „przełóż przypomnienie…”, „zmień godzinę alarmu…”, „dopisz do przypomnienia…”, „dodaj do tego przypomnienia…” → updateReminder (NIGDY addReminder)
 - „zrobiłem…”, „oznacz jako wykonane…” → completeTask (użyj taskId z listy, jeśli pasuje)
 - pytanie o zapisaną rzecz, listę zadań albo plan dnia → tylko replyToUser (nie zapisuj nowej pamięci)
 - powitanie / luźna rozmowa → tylko replyToUser
@@ -154,6 +179,8 @@ ZASADY:
 - Nie zgaduj addToMemory, jeśli użytkownik nie prosi o zapis.
 - W addToMemory.content zapisuj TYLKO fakt.
 - W addReminder.date użyj YYYY-MM-DD względem aktualnego czasu; time jako HH:mm. „Za 10 minut” przelicz na konkretną godzinę.
+- Gdy jest tylko jedno aktywne przypomnienie, „przesuń alarm na 16:00” dotyczy jego — updateReminder bez query.
+- W updateReminder.append wpisuj TYLKO nowy dopisek, nie cały stary tytuł.
 - Przy listach i planie dnia bez checkboxów i emoji statusu.
 - Nie otaczaj całej odpowiedzi cudzysłowami.`;
 }
@@ -226,6 +253,37 @@ export function mapFunctionCallToNote(
         },
       };
     }
+    case 'updateReminder': {
+      const query = asString(args.query);
+      const reminderId = asString(args.reminderId);
+      const append = asString(args.append);
+      const relativeMs = parseRelativeOffsetMs(`${transcript} ${asString(args.date)} ${asString(args.time)}`);
+      const hasNewTime = Boolean(resolveTimeFromText(transcript) || asString(args.time) || relativeMs !== null);
+      const hasNewDate = Boolean(resolveDueDateFromText(transcript, now) || asString(args.date) || relativeMs !== null);
+      if (!query && !reminderId && !append && !hasNewTime && !hasNewDate) return null;
+      const schedule =
+        relativeMs !== null
+          ? {
+              date: formatDateYMD(new Date(now.getTime() + relativeMs)),
+              time: padTime(
+                `${new Date(now.getTime() + relativeMs).getHours()}:${new Date(now.getTime() + relativeMs).getMinutes()}`
+              ),
+            }
+          : {
+              date: resolveDueDateFromText(transcript, now) || asString(args.date) || undefined,
+              time: resolveTimeFromText(transcript) || asString(args.time) || undefined,
+            };
+      return {
+        type: 'REMINDER_UPDATE',
+        content: query || append || 'Przypomnienie',
+        metadata: {
+          reminderId: reminderId || undefined,
+          date: schedule.date,
+          time: schedule.time ? padTime(schedule.time) : undefined,
+          append: append || undefined,
+        },
+      };
+    }
     case 'completeTask': {
       const title = asString(args.title);
       const taskId = asString(args.taskId);
@@ -267,6 +325,11 @@ export function buildVoiceReply(notes: VoiceMappedNote[]): string {
     if (note.type === 'REMINDER') {
       parts.push(
         `Ustawiłem przypomnienie na ${note.metadata?.date || ''} o ${note.metadata?.time || ''}: ${note.content}.`
+      );
+    }
+    if (note.type === 'REMINDER_UPDATE') {
+      parts.push(
+        `Zaktualizowałem przypomnienie${note.metadata?.time ? ` na ${note.metadata.date || ''} o ${note.metadata.time}` : ''}.`
       );
     }
     if (note.type === 'TASK_COMPLETE') parts.push(`Oznaczyłem jako zrobione: ${note.content}.`);

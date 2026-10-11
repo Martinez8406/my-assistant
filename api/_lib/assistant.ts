@@ -44,14 +44,16 @@ Przeanalizuj wypowiedź użytkownika i wybierz jedną z głównych intencji:
 3. "ADD_TASK" - użytkownik dodaje zadanie
 4. "LIST_TASKS" - użytkownik pyta o zadania
 5. "COMPLETE_TASK" - użytkownik informuje o wykonaniu zadania
-6. "ADD_REMINDER" - użytkownik prosi o przypomnienie LUB alarm
-7. "DAY_SUMMARY" - użytkownik pyta o plan dnia
-8. "GENERAL_CHAT" - powitanie, proste pytanie, podziękowanie
+6. "ADD_REMINDER" - użytkownik prosi o NOWE przypomnienie LUB alarm
+7. "UPDATE_REMINDER" - przesuń istniejący alarm albo dopisz treść; NIE twórz nowego
+8. "DAY_SUMMARY" - użytkownik pyta o plan dnia
+9. "GENERAL_CHAT" - powitanie, proste pytanie, podziękowanie
 
 Zasady odpowiedzi:
 - Bądź zwięzły. Podaj fakt wprost.
 - Jeśli odnosisz się do zapisanej informacji, użyj frazy „Znalazłem w pamięci” maksymalnie raz, potem sam fakt.
 - W extractedMemory.content zapisuj TYLKO sam fakt.
+- NIE używaj ADD_REMINDER przy: przesuń, przełóż, dopisz, zmień godzinę, dodaj do tego przypomnienia. Wtedy UPDATE_REMINDER i extractedReminderUpdate.
 - Przy ADD_REMINDER i ADD_TASK: date/dueDate MUSI być YYYY-MM-DD z kalendarza powyżej.
 - Jeśli użytkownik podał godzinę („o 14”, „o 14:00”, „na 9:30”), wpisz dueTime / time jako HH:mm. Nie gub godziny.
 - „W najbliższą środę” = najbliższa przyszła środa z listy kalendarza (jeśli dziś niedziela 11.10, środa to 14.10, nie 12.10).
@@ -59,11 +61,12 @@ Zasady odpowiedzi:
 
 Zwróć TYLKO JSON:
 {
-  "intent": "ADD_MEMORY" | "QUERY_MEMORY" | "ADD_TASK" | "LIST_TASKS" | "COMPLETE_TASK" | "ADD_REMINDER" | "DAY_SUMMARY" | "GENERAL_CHAT",
+  "intent": "ADD_MEMORY" | "QUERY_MEMORY" | "ADD_TASK" | "LIST_TASKS" | "COMPLETE_TASK" | "ADD_REMINDER" | "UPDATE_REMINDER" | "DAY_SUMMARY" | "GENERAL_CHAT",
   "reply": "Treść odpowiedzi asystenta po polsku",
   "extractedMemory": { "content": "...", "category": "person" | "location" | "code_pin" | "date" | "general" },
   "extractedTask": { "title": "...", "description": "...", "dueDate": "YYYY-MM-DD", "dueTime": "HH:mm" },
   "extractedReminder": { "title": "...", "date": "YYYY-MM-DD", "time": "HH:mm" },
+  "extractedReminderUpdate": { "query": "...", "reminderId": "...", "date": "YYYY-MM-DD", "time": "HH:mm", "append": "..." },
   "completedTaskId": "..."
 }`;
 

@@ -119,6 +119,18 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
                     )}
 
                     {/* Reminder Added Card */}
+                    {msg.actionMeta.type === 'reminder_updated' && (
+                      <div className="rounded-xl border border-[#e8e4df] bg-[#fffcf5] p-4 text-xs text-[#1a1a1a]">
+                        <div className="flex items-center gap-1.5 text-[10px] uppercase font-bold tracking-widest text-[#b45309]">
+                          <Clock className="h-3.5 w-3.5" />
+                          <span>Zmieniono przypomnienie ({msg.actionMeta.data?.date}, {msg.actionMeta.data?.time})</span>
+                        </div>
+                        <p className="mt-1.5 text-sm font-medium text-[#1a1a1a]">
+                          {msg.actionMeta.data?.title}
+                        </p>
+                      </div>
+                    )}
+
                     {msg.actionMeta.type === 'reminder_added' && (
                       <div className="rounded-xl border border-[#e8e4df] bg-[#fffcf5] p-4 text-xs text-[#1a1a1a]">
                         <div className="flex items-center gap-1.5 text-[10px] uppercase font-bold tracking-widest text-[#b45309]">

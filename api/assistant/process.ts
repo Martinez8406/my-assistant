@@ -32,7 +32,15 @@ Aktualny czas: ${currentTime || new Date().toISOString()}
 Pamięć: ${JSON.stringify(memories || [])}
 Zadania: ${JSON.stringify(tasks || [])}
 Przypomnienia: ${JSON.stringify(reminders || [])}
-Zwróć TYLKO JSON z polami intent, reply, extractedMemory, extractedTask, extractedReminder, completedTaskId.`;
+
+Intencje:
+- ADD_REMINDER = nowe przypomnienie/alarm
+- UPDATE_REMINDER = przesuń istniejący alarm, zmień godzinę/datę albo dopisz treść. NIE twórz nowego.
+  Używaj gdy użytkownik mówi: przesuń, przełóż, dopisz, zmień godzinę, dodaj do tego przypomnienia.
+  extractedReminderUpdate: { query (fragment tytułu), reminderId z listy jeśli pasuje, date, time, append (tylko nowy dopisek) }
+  Gdy jest tylko jedno aktywne przypomnienie, „przesuń alarm na 16:00” dotyczy jego.
+
+Zwróć TYLKO JSON z polami intent, reply, extractedMemory, extractedTask, extractedReminder, extractedReminderUpdate, completedTaskId.`;
 
     const messages = [
       { role: 'system', content: system },
