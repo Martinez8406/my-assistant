@@ -16,6 +16,7 @@ export interface AppStateData {
   messages?: ChatMessage[];
   busyState?: BusyState;
   voiceEnabled?: boolean;
+  voiceId?: string;
 }
 
 export async function fetchServerState(): Promise<AppStateData | null> {

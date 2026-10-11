@@ -1,10 +1,12 @@
-import { Type, type FunctionDeclaration } from '@google/genai';
 import { MemoryItem, TaskItem, ReminderItem, VoiceMappedNote } from '../types';
 import {
   formatDateYMD,
+  formatDueLabel,
   normalizeReminderSchedule,
   padTime,
   parseRelativeOffsetMs,
+  resolveDueDateFromText,
+  resolveTimeFromText,
 } from '../utils/reminderSchedule';
 
 export type { VoiceMappedNote, VoiceNoteType } from '../types';
@@ -16,79 +18,95 @@ export interface VoiceFunctionCall {
 
 const MEMORY_CATEGORIES = ['person', 'location', 'code_pin', 'date', 'general'] as const;
 
-export function buildVoiceFunctions(): FunctionDeclaration[] {
+export function buildOpenAiVoiceTools() {
   return [
     {
-      name: 'addToMemory',
-      description:
-        'Zapisz fakt w pamięci asystenta. Używaj po komendzie w stylu: „dodaj do pamięci”, „zapamiętaj”, „zapisz”.',
-      parameters: {
-        type: Type.OBJECT,
-        properties: {
-          content: {
-            type: Type.STRING,
-            description: 'Sam fakt do zapisania, bez słów „zapamiętaj” / „w pamięci”.',
+      type: 'function' as const,
+      function: {
+        name: 'addToMemory',
+        description:
+          'Zapisz fakt w pamięci asystenta. Używaj po komendzie w stylu: „dodaj do pamięci”, „zapamiętaj”, „zapisz”.',
+        parameters: {
+          type: 'object',
+          properties: {
+            content: {
+              type: 'string',
+              description: 'Sam fakt do zapisania, bez słów „zapamiętaj” / „w pamięci”.',
+            },
+            category: {
+              type: 'string',
+              description: 'person | location | code_pin | date | general',
+            },
           },
-          category: {
-            type: Type.STRING,
-            description: 'person | location | code_pin | date | general',
+          required: ['content'],
+        },
+      },
+    },
+    {
+      type: 'function' as const,
+      function: {
+        name: 'addTask',
+        description:
+          'Dodaj zadanie do listy. Używaj po komendzie w stylu: „dodaj zadanie”, „nowe zadanie”, „do zrobienia”.',
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Krótki tytuł zadania' },
+            description: { type: 'string', description: 'Opcjonalny opis' },
+            dueDate: { type: 'string', description: 'Termin YYYY-MM-DD, np. 2026-10-14' },
+            dueTime: { type: 'string', description: 'Godzina HH:mm, np. 14:00 gdy użytkownik podał godzinę' },
+          },
+          required: ['title'],
+        },
+      },
+    },
+    {
+      type: 'function' as const,
+      function: {
+        name: 'addReminder',
+        description:
+          'Ustaw przypomnienie lub alarm. Używaj po komendzie w stylu: „ustaw przypomnienie”, „przypomnij mi”, „ustaw alarm”.',
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Treść przypomnienia' },
+            date: {
+              type: 'string',
+              description: 'Data YYYY-MM-DD albo dzisiaj/jutro/pojutrze',
+            },
+            time: { type: 'string', description: 'Godzina HH:mm' },
+          },
+          required: ['title'],
+        },
+      },
+    },
+    {
+      type: 'function' as const,
+      function: {
+        name: 'completeTask',
+        description: 'Oznacz istniejące zadanie jako wykonane.',
+        parameters: {
+          type: 'object',
+          properties: {
+            taskId: { type: 'string', description: 'ID zadania z listy kontekstu, jeśli znane' },
+            title: { type: 'string', description: 'Tytuł zadania, gdy brak ID' },
           },
         },
-        required: ['content'],
       },
     },
     {
-      name: 'addTask',
-      description:
-        'Dodaj zadanie do listy. Używaj po komendzie w stylu: „dodaj zadanie”, „nowe zadanie”, „do zrobienia”.',
-      parameters: {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING, description: 'Krótki tytuł zadania' },
-          description: { type: Type.STRING, description: 'Opcjonalny opis' },
-          dueDate: { type: Type.STRING, description: 'Termin, np. dzisiaj, jutro, 2026-10-12' },
-        },
-        required: ['title'],
-      },
-    },
-    {
-      name: 'addReminder',
-      description:
-        'Ustaw przypomnienie lub alarm. Używaj po komendzie w stylu: „ustaw przypomnienie”, „przypomnij mi”, „ustaw alarm”.',
-      parameters: {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING, description: 'Treść przypomnienia' },
-          date: {
-            type: Type.STRING,
-            description: 'Data YYYY-MM-DD albo dzisiaj/jutro/pojutrze',
+      type: 'function' as const,
+      function: {
+        name: 'replyToUser',
+        description:
+          'Krótka odpowiedź po polsku: potwierdzenie zapisu, odpowiedź na pytanie o pamięć/zadania/plan dnia albo zwykły chat. Wołaj zawsze, także razem z innymi funkcjami.',
+        parameters: {
+          type: 'object',
+          properties: {
+            message: { type: 'string', description: 'Odpowiedź do użytkownika po polsku' },
           },
-          time: { type: Type.STRING, description: 'Godzina HH:mm' },
+          required: ['message'],
         },
-        required: ['title'],
-      },
-    },
-    {
-      name: 'completeTask',
-      description: 'Oznacz istniejące zadanie jako wykonane.',
-      parameters: {
-        type: Type.OBJECT,
-        properties: {
-          taskId: { type: Type.STRING, description: 'ID zadania z listy kontekstu, jeśli znane' },
-          title: { type: Type.STRING, description: 'Tytuł zadania, gdy brak ID' },
-        },
-      },
-    },
-    {
-      name: 'replyToUser',
-      description:
-        'Krótka odpowiedź po polsku: potwierdzenie zapisu, odpowiedź na pytanie o pamięć/zadania/plan dnia albo zwykły chat. Wołaj zawsze, także razem z innymi funkcjami.',
-      parameters: {
-        type: Type.OBJECT,
-        properties: {
-          message: { type: Type.STRING, description: 'Odpowiedź do użytkownika po polsku' },
-        },
-        required: ['message'],
       },
     },
   ];
@@ -106,7 +124,10 @@ JĘZYK: odpowiadaj wyłącznie po polsku. Pole message w replyToUser zawsze po p
 
 Styl: zwięzły, konkretny, naturalny.
 
-Aktualny czas: ${input.currentTime}
+Aktualny czas i kalendarz:
+${input.currentTime}
+
+Daty „w poniedziałek / w najbliższą środę / jutro” bierz wyłącznie z kalendarza powyżej. Nie zgaduj.
 
 Pamięć:
 ${JSON.stringify(input.memories, null, 2)}
@@ -128,6 +149,8 @@ MAPOWANIE INTENCJI → FUNKCJE:
 - zawsze wywołaj też replyToUser z krótkim potwierdzeniem albo odpowiedzią
 
 ZASADY:
+- dueDate dla „w najbliższą środę” bierz z kalendarza powyżej.
+- Jeśli pada godzina („o 14”, „o 14:00”), ustaw dueTime / time.
 - Nie zgaduj addToMemory, jeśli użytkownik nie prosi o zapis.
 - W addToMemory.content zapisuj TYLKO fakt.
 - W addReminder.date użyj YYYY-MM-DD względem aktualnego czasu; time jako HH:mm. „Za 10 minut” przelicz na konkretną godzinę.
@@ -165,12 +188,15 @@ export function mapFunctionCallToNote(
     case 'addTask': {
       const title = asString(args.title);
       if (!title) return null;
+      const dueDate = resolveDueDateFromText(transcript, now) || asString(args.dueDate) || undefined;
+      const dueTime = resolveTimeFromText(transcript) || asString(args.dueTime) || undefined;
       return {
         type: 'TASK',
         content: title,
         metadata: {
           description: asString(args.description) || undefined,
-          dueDate: asString(args.dueDate) || undefined,
+          dueDate: formatDueLabel(dueDate, dueTime) || dueDate,
+          dueTime,
         },
       };
     }
@@ -186,7 +212,11 @@ export function mapFunctionCallToNote(
                 `${new Date(now.getTime() + relativeMs).getHours()}:${new Date(now.getTime() + relativeMs).getMinutes()}`
               ),
             }
-          : normalizeReminderSchedule(asString(args.date) || 'dzisiaj', asString(args.time) || '10:00', now);
+          : normalizeReminderSchedule(
+              resolveDueDateFromText(transcript, now) || asString(args.date) || 'dzisiaj',
+              resolveTimeFromText(transcript) || asString(args.time) || '10:00',
+              now
+            );
       return {
         type: 'REMINDER',
         content: title,

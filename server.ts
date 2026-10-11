@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'path';
 import https from 'https';
 import dotenv from 'dotenv';
-import { GoogleGenAI } from '@google/genai';
+import { processAssistantWithGpt } from './src/server/assistantProcess';
 import { getDb, schema } from './src/db';
 import { eq, desc } from 'drizzle-orm';
 import {
@@ -18,6 +18,11 @@ import {
 } from './src/server/reminderAlerts';
 import { ReminderItem } from './src/types';
 import { transcribeAudio, categorizeTranscript } from './src/server/voiceProcess';
+import {
+  DEFAULT_MODEL_ID,
+  loadAssistantVoices,
+  sanitizeVoiceId,
+} from './src/server/elevenLabs';
 
 dotenv.config();
 
@@ -82,22 +87,6 @@ async function fetchElevenLabsAudio(
     req.write(payload);
     req.end();
   });
-}
-
-// Initialize Gemini with telemetry User-Agent header
-let aiClient: GoogleGenAI | null = null;
-function getGeminiClient(): GoogleGenAI | null {
-  if (!aiClient && process.env.GEMINI_API_KEY) {
-    aiClient = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-  }
-  return aiClient;
 }
 
 // Health check
@@ -175,6 +164,7 @@ app.get('/api/state', async (_req, res) => {
 
     let busyState = { isBusy: false, untilTimestamp: null };
     let voiceEnabled = true;
+    let voiceId: string | undefined;
 
     for (const setting of settings) {
       if (setting.key === 'busy_state') {
@@ -185,6 +175,14 @@ app.get('/api/state', async (_req, res) => {
         try {
           voiceEnabled = JSON.parse(setting.value);
         } catch {}
+      } else if (setting.key === 'voice_id') {
+        try {
+          const parsed = JSON.parse(setting.value);
+          voiceId = sanitizeVoiceId(typeof parsed === 'string' ? parsed : setting.value, '');
+        } catch {
+          voiceId = sanitizeVoiceId(setting.value, '');
+        }
+        if (!voiceId) voiceId = undefined;
       }
     }
 
@@ -197,6 +195,7 @@ app.get('/api/state', async (_req, res) => {
       messages: formattedMessages,
       busyState,
       voiceEnabled,
+      voiceId,
     });
   } catch (error: any) {
     console.error('Error fetching state from PostgreSQL:', error);
@@ -523,111 +522,17 @@ app.post('/api/assistant/process', async (req, res) => {
       return;
     }
 
-    const ai = getGeminiClient();
-    if (!ai) {
-      res.json({ useFallback: true });
-      return;
-    }
-
-    const systemInstruction = `Jesteś "My Assistant" (Mój Asystent) — minimalistycznym, inteligentnym osobistym sekretarzem i zewnętrzną pamięcią użytkownika.
-Twoim celem jest zdjęcie z głowy użytkownika konieczności pamiętania rzeczy i ręcznego robienia notatek.
-
-JĘZYK (OBLIGATORYJNE):
-- Zawsze odpowiadaj WYŁĄCZNIE po polsku.
-- Pole "reply" musi być po polsku — nigdy po angielsku.
-- Nawet jeśli użytkownik napisze lub podyktuje coś po angielsku, odpowiedz po polsku.
-- Nie mieszaj języków. Nie używaj angielskich zwrotów typu "Got it", "Sure", "Here is", "I found".
-
-Styl: zwięzły, kulturalny, konkretny, naturalny, nie gadatliwy.
-
-Aktualny czas użytkownika: ${currentTime || new Date().toISOString()}.
-
-Baza zapisanej pamięci użytkownika (fakty, relacje, kody, notatki):
-${JSON.stringify(memories, null, 2)}
-
-Aktualne zadania użytkownika:
-${JSON.stringify(tasks, null, 2)}
-
-Aktualne przypomnienia:
-${JSON.stringify(reminders, null, 2)}
-
-Twoje zadanie:
-Przeanalizuj wypowiedź użytkownika i wybierz jedną z głównych intencji:
-1. "ADD_MEMORY" - użytkownik prosi o zapamiętanie faktu, informacji, relacji, kodu ("Zapamiętaj, że...", "Piotr jest...", "Mój kod to...", "Jutro jadę do...")
-2. "QUERY_MEMORY" - użytkownik pyta o zapamiętaną informację ("Kto jest...", "Gdzie jutro jadę?", "Jaki mam PIN...", "Co ostatnio kazałem Ci zapamiętać?")
-3. "ADD_TASK" - użytkownik dodaje zadanie ("Dodaj zadanie...", "Muszę wysłać...", "Do zrobienia:...")
-4. "LIST_TASKS" - użytkownik pyta o zadania ("Jakie mam zadania?", "Co mam do zrobienia?")
-5. "COMPLETE_TASK" - użytkownik informuje o wykonaniu zadania ("Zrobiłem zadanie...", "Oznacz jako wykonane...")
-6. "ADD_REMINDER" - użytkownik prosi o przypomnienie LUB alarm ("Przypomnij mi jutro o 10...", "Ustaw alarm na 14:00", "Zbudź mnie za 10 minut")
-7. "DAY_SUMMARY" - użytkownik pyta o plan dnia ("Co mam dzisiaj?", "Co mam jutro?", "Jaki mam plan?")
-8. "GENERAL_CHAT" - powitanie, proste pytanie, podziękowanie ("Cześć", "Dzięki", "Kim jesteś?")
-
-Zasady odpowiedzi (szczególnie QUERY_MEMORY):
-- Bądź zwięzły. Podaj fakt wprost.
-- Jeśli odnosisz się do zapisanej informacji, użyj frazy „Znalazłem w pamięci” maksymalnie raz, potem sam fakt.
-- Nie powtarzaj „w pamięci” drugi raz. Nie otaczaj całego faktu cudzysłowami.
-- Przykład dobry: „Znalazłem w pamięci. Numer do księgowej to 601 234 567.”
-- Przykład zły: „Znalazłem w pamięci. W pamięci: numer…” / „… mam w pamięci …”
-- W extractedMemory.content zapisuj TYLKO sam fakt (np. „Numer księgowej to 570230684”), bez fraz „w pamięci” / „W pamieci:”.
-
-- Przy listach zadań i planu dnia nie używaj haczyków (✓), checkboxów ani emoji statusu przy pozycjach.
-
-Zwróć odpowiedź w czystym formacie JSON o schemacie:
-{
-  "intent": "ADD_MEMORY" | "QUERY_MEMORY" | "ADD_TASK" | "LIST_TASKS" | "COMPLETE_TASK" | "ADD_REMINDER" | "DAY_SUMMARY" | "GENERAL_CHAT",
-  "reply": "Treść odpowiedzi asystenta do użytkownika w naturalnym języku polskim",
-  "extractedMemory": {
-    "content": "dokładna treść faktu do zapisania (jeśli ADD_MEMORY)",
-    "category": "person" | "location" | "code_pin" | "date" | "general"
-  } (opcjonalnie),
-  "extractedTask": {
-    "title": "Tytuł zadania (jeśli ADD_TASK)",
-    "description": "Opcjonalny opis",
-    "dueDate": "Opcjonalny termin (np. 'dzisiaj', 'jutro', '2026-08-17')"
-  } (opcjonalnie),
-  "extractedReminder": {
-    "title": "Treść przypomnienia (jeśli ADD_REMINDER)",
-    "date": "Data w formacie YYYY-MM-DD (przelicz 'dzisiaj'/'jutro' na konkretną datę względem currentTime)",
-    "time": "Godzina w formacie HH:mm (np. '09:00', '10:30', '15:00')"
-  } (opcjonalnie),
-  "completedTaskId": "ID zadania do oznaczenia jako wykonane (jeśli COMPLETE_TASK)" (opcjonalnie)
-}`;
-
-    const contents = [
-      ...conversationHistory.slice(-6).map((msg: any) => ({
-        role: msg.sender === 'user' ? 'user' : 'model',
-        parts: [{ text: msg.text }],
-      })),
-      {
-        role: 'user',
-        parts: [{ text: userMessage }],
-      },
-    ];
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.7-flash',
-      contents: contents,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        temperature: 0.2,
-      },
+    const parsedResult = await processAssistantWithGpt({
+      userMessage,
+      memories,
+      tasks,
+      reminders,
+      conversationHistory,
+      currentTime,
     });
-
-    const rawText = response.text || '{}';
-    let parsedResult;
-    try {
-      parsedResult = JSON.parse(rawText);
-    } catch {
-      parsedResult = {
-        intent: 'GENERAL_CHAT',
-        reply: rawText,
-      };
-    }
-
     res.json(parsedResult);
   } catch (error: any) {
-    console.error('Error processing message with Gemini:', error);
+    console.error('Error processing message with GPT:', error);
     res.json({ useFallback: true, error: error.message });
   }
 });
@@ -744,6 +649,15 @@ app.post('/api/assistant/simulate-call', async (req, res) => {
 // ----------------------------------------------------
 // TEXT-TO-SPEECH (ElevenLabs) — server-side only
 // ----------------------------------------------------
+app.get('/api/tts', async (_req, res) => {
+  try {
+    res.json(await loadAssistantVoices());
+  } catch (error) {
+    console.error('ElevenLabs voices list failed');
+    res.status(500).json({ error: 'Nie udało się pobrać głosów' });
+  }
+});
+
 app.post('/api/tts', async (req, res) => {
   try {
     const apiKey = process.env.ELEVENLABS_API_KEY;
@@ -766,8 +680,8 @@ app.post('/api/tts', async (req, res) => {
       .trim()
       .slice(0, 2500);
 
-    const voiceId = process.env.ELEVENLABS_VOICE_ID || 'JBFqnCBsd6RMkjVDRZzb';
-    const modelId = process.env.ELEVENLABS_MODEL_ID || 'eleven_multilingual_v2';
+    const voiceId = sanitizeVoiceId(req.body?.voiceId, sanitizeVoiceId(process.env.ELEVENLABS_VOICE_ID));
+    const modelId = process.env.ELEVENLABS_MODEL_ID || DEFAULT_MODEL_ID;
 
     const elevenRes = await fetchElevenLabsAudio(voiceId, apiKey, {
       text: cleanText,

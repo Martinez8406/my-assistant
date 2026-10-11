@@ -1,4 +1,6 @@
 import { ChatMessage, MemoryItem, ReminderItem, TaskItem, VoiceMappedNote } from '../types';
+import { formatAssistantClock } from '../utils/reminderSchedule';
+import { audioBlobToWav } from '../utils/wavEncoder';
 
 export interface VoiceCategorizeResult {
   notes: VoiceMappedNote[];
@@ -20,13 +22,20 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 export async function transcribeAudio(blob: Blob): Promise<string> {
-  const audioBase64 = await blobToBase64(blob);
+  let audio = blob;
+  try {
+    audio = await audioBlobToWav(blob);
+  } catch {
+    audio = blob;
+  }
+
+  const audioBase64 = await blobToBase64(audio);
   const response = await fetch('/api/assistant/transcribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       audioBase64,
-      mimeType: blob.type || 'audio/webm',
+      mimeType: audio.type || 'audio/wav',
     }),
   });
 
@@ -62,7 +71,7 @@ export async function categorizeTranscript(
         sender: msg.sender,
         text: msg.text,
       })),
-      currentTime: new Date().toISOString(),
+      currentTime: formatAssistantClock(),
     }),
   });
 

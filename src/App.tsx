@@ -53,6 +53,9 @@ import {
   snoozeReminderByMinutes,
 } from './utils/reminderSchedule';
 
+const DEFAULT_VOICE_ID = 'JBFqnCBsd6RMkjVDRZzb';
+const VOICE_PREVIEW_TEXT = 'Cześć, tu Twój asystent. Tak będę do Ciebie mówił.';
+
 const INITIAL_MEMORIES: MemoryItem[] = [
   {
     id: 'mem_init_1',
@@ -178,6 +181,15 @@ export default function App() {
     }
   });
 
+  const [voiceId, setVoiceId] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('my_assistant_voice_id');
+      return saved && /^[a-zA-Z0-9_-]{8,64}$/.test(saved) ? saved : DEFAULT_VOICE_ID;
+    } catch {
+      return DEFAULT_VOICE_ID;
+    }
+  });
+
   // UI state
   const [status, setStatus] = useState<AssistantStatus>('ready');
   const [isListening, setIsListening] = useState<boolean>(false);
@@ -195,6 +207,7 @@ export default function App() {
   const messagesRef = useRef(messages);
   const triggeredReminderRef = useRef(triggeredReminder);
   const voiceEnabledRef = useRef(voiceEnabled);
+  const voiceIdRef = useRef(voiceId);
   const firedReminderIdsRef = useRef<Set<string>>(new Set());
   remindersRef.current = reminders;
   memoriesRef.current = memories;
@@ -202,6 +215,7 @@ export default function App() {
   messagesRef.current = messages;
   triggeredReminderRef.current = triggeredReminder;
   voiceEnabledRef.current = voiceEnabled;
+  voiceIdRef.current = voiceId;
 
   // Initial load and periodic cross-device sync from PostgreSQL
   const syncStateFromDatabase = useCallback(() => {
@@ -241,6 +255,10 @@ export default function App() {
 
         if (typeof serverData.voiceEnabled === 'boolean') {
           setVoiceEnabled(serverData.voiceEnabled);
+        }
+
+        if (typeof serverData.voiceId === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(serverData.voiceId)) {
+          setVoiceId(serverData.voiceId);
         }
       }
     });
@@ -300,6 +318,11 @@ export default function App() {
     localStorage.setItem('my_assistant_voice_enabled', JSON.stringify(voiceEnabled));
     saveSettingToServer('voice_enabled', voiceEnabled);
   }, [voiceEnabled]);
+
+  useEffect(() => {
+    localStorage.setItem('my_assistant_voice_id', voiceId);
+    saveSettingToServer('voice_id', voiceId);
+  }, [voiceId]);
 
   // Busy mode countdown timer
   useEffect(() => {
@@ -365,7 +388,7 @@ export default function App() {
     saveMessageToServer(sysMsg);
 
     if (voiceEnabledRef.current) {
-      speakText(`Przypomnienie. ${reminder.title}`);
+      speakText(`Przypomnienie. ${reminder.title}`, undefined, undefined, voiceIdRef.current);
     }
   }, []);
 
@@ -447,7 +470,8 @@ export default function App() {
       speakText(
         result.reply,
         () => setStatus('speaking'),
-        () => setStatus('ready')
+        () => setStatus('ready'),
+        voiceIdRef.current
       );
     } else {
       setStatus('ready');
@@ -552,7 +576,7 @@ export default function App() {
         const transcript = await transcribeAudio(blob);
         if (listenSessionRef.current !== session) return;
         if (!transcript) {
-          addSystemMessage('Nie usłyszałem wypowiedzi. Przytrzymaj mikrofon i spróbuj ponownie.');
+          addSystemMessage('Nie usłyszałem wypowiedzi. Dotknij mikrofon, mów, a potem dotknij ponownie.');
           setStatus('ready');
           setIsThinking(false);
           setInterimTranscript('');
@@ -634,6 +658,14 @@ export default function App() {
       void processAudio(blob, session);
     });
   }, [processAudio]);
+
+  const handleToggleListening = useCallback(() => {
+    if (micHoldRef.current || isListeningRef.current) {
+      handleStopListening();
+      return;
+    }
+    handleStartListening();
+  }, [handleStartListening, handleStopListening]);
 
   useEffect(() => {
     return () => {
@@ -818,6 +850,17 @@ export default function App() {
           }}
           voiceEnabled={voiceEnabled}
           onToggleVoice={() => setVoiceEnabled((v) => !v)}
+          voiceId={voiceId}
+          onVoiceChange={setVoiceId}
+          onPreviewVoice={(nextVoiceId) => {
+            setVoiceId(nextVoiceId);
+            speakText(
+              VOICE_PREVIEW_TEXT,
+              () => setStatus('speaking'),
+              () => setStatus('ready'),
+              nextVoiceId
+            );
+          }}
           memoryCount={memories.length}
           taskCount={tasks.filter((t) => t.status === 'pending').length}
           remainingBusyTime={remainingBusyTime}
@@ -850,8 +893,7 @@ export default function App() {
             onSendMessage={handleSendMessage}
             isListening={isListening}
             interimTranscript={interimTranscript}
-            onMicHoldStart={handleStartListening}
-            onMicHoldEnd={handleStopListening}
+            onToggleListening={handleToggleListening}
             status={status}
             disabled={isThinking}
           />

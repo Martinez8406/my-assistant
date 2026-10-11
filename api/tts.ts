@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL_ID, loadAssistantVoices, sanitizeVoiceId } from '../src/server/elevenLabs';
 import type { VercelRequest, VercelResponse } from './types';
 
 export const config = {
@@ -5,6 +6,17 @@ export const config = {
 };
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.method === 'GET') {
+    try {
+      const data = await loadAssistantVoices();
+      res.status(200).json(data);
+    } catch (error) {
+      console.error('ElevenLabs voices list failed', error);
+      res.status(500).json({ error: 'Nie udało się pobrać głosów' });
+    }
+    return;
+  }
+
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
@@ -31,8 +43,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .trim()
       .slice(0, 2500);
 
-    const voiceId = process.env.ELEVENLABS_VOICE_ID || 'JBFqnCBsd6RMkjVDRZzb';
-    const modelId = process.env.ELEVENLABS_MODEL_ID || 'eleven_multilingual_v2';
+    const voiceId = sanitizeVoiceId(req.body?.voiceId, sanitizeVoiceId(process.env.ELEVENLABS_VOICE_ID));
+    const modelId = process.env.ELEVENLABS_MODEL_ID || DEFAULT_MODEL_ID;
 
     const elevenRes = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`,

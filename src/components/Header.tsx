@@ -1,6 +1,7 @@
 import React from 'react';
 import { Volume2, VolumeX, Database, Clock } from 'lucide-react';
 import { AssistantStatus, BusyState } from '../types';
+import { VoicePicker } from './VoicePicker';
 
 interface HeaderProps {
   status: AssistantStatus;
@@ -10,6 +11,9 @@ interface HeaderProps {
   onToggleDrawer: (tab?: 'memories' | 'tasks' | 'reminders' | 'calls') => void;
   voiceEnabled: boolean;
   onToggleVoice: () => void;
+  voiceId: string;
+  onVoiceChange: (voiceId: string) => void;
+  onPreviewVoice: (voiceId: string) => void;
   memoryCount: number;
   taskCount: number;
   remainingBusyTime?: string;
@@ -24,6 +28,9 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleDrawer,
   voiceEnabled,
   onToggleVoice,
+  voiceId,
+  onVoiceChange,
+  onPreviewVoice,
   memoryCount,
   taskCount,
   remainingBusyTime,
@@ -118,6 +125,12 @@ export const Header: React.FC<HeaderProps> = ({
               {memoryCount + taskCount}
             </span>
           </button>
+
+          <VoicePicker
+            voiceId={voiceId}
+            onChange={onVoiceChange}
+            onPreview={onPreviewVoice}
+          />
 
           {/* Voice Output Toggle */}
           <button

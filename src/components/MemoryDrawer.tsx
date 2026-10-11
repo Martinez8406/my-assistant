@@ -335,9 +335,6 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
                   <PhoneCall className="mt-0.5 h-4 w-4 text-[#b45309]" />
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-semibold text-[#1a1a1a]">Telefon w kieszeni</p>
-                    <p className="mt-1 text-[11px] leading-relaxed text-[#5a5651]">
-                      Zainstaluj aplikację <span className="font-semibold">ntfy</span>, włącz powiadomienia systemowe i subskrybuj ten temat. Alarm dotrze na zablokowany ekran.
-                    </p>
                     {phoneTopic ? (
                       <button
                         type="button"

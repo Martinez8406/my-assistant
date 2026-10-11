@@ -1,5 +1,5 @@
 import { MemoryItem, TaskItem, ReminderItem, ChatMessage, ActionMetadata, VoiceMappedNote } from '../types';
-import { formatDateYMD, normalizeReminderSchedule, padTime, parseRelativeOffsetMs } from '../utils/reminderSchedule';
+import { formatAssistantClock, formatDateYMD, formatDueLabel, normalizeReminderSchedule, padTime, parseRelativeOffsetMs, resolveDueDateFromText, resolveTimeFromText } from '../utils/reminderSchedule';
 
 export interface ProcessResult {
   reply: string;
@@ -71,6 +71,7 @@ export function materializeVoiceNotes(
         status: 'pending',
         createdAt: new Date().toISOString(),
         dueDate: note.metadata?.dueDate,
+        dueTime: note.metadata?.dueTime || note.metadata?.time,
       };
       newTasks.push(task);
       intent = 'ADD_TASK';
@@ -140,7 +141,7 @@ export async function processAssistantMessage(
         tasks,
         reminders,
         conversationHistory: history.slice(-6).map((m) => ({ sender: m.sender, text: m.text })),
-        currentTime: new Date().toISOString(),
+        currentTime: formatAssistantClock(),
       }),
     });
 
@@ -183,14 +184,6 @@ function parseReminderDateFromText(text: string): string {
   const weekday = lower.match(/\b(poniedziałek|wtorek|środę|czwartek|piątek|sobotę|niedzielę)\b/);
   if (weekday) return weekday[1];
   return 'dzisiaj';
-}
-
-function parseReminderTimeFromText(text: string): string | null {
-  const withColon = text.match(/\b(?:o|na)\s+(\d{1,2}):(\d{2})\b/i) || text.match(/\b(\d{1,2}):(\d{2})\b/);
-  if (withColon) return padTime(`${withColon[1]}:${withColon[2]}`);
-  const hourOnly = text.match(/\b(?:o|na)\s+(\d{1,2})\b/i);
-  if (hourOnly) return padTime(`${hourOnly[1]}:00`);
-  return null;
 }
 
 function buildReminderResult(title: string, date: string, time: string): ProcessResult {
@@ -239,13 +232,16 @@ function handleGeminiResponse(data: any, originalInput: string): ProcessResult {
   }
 
   if (data.extractedTask?.title) {
+    const dueDate = resolveDueDateFromText(originalInput) || data.extractedTask.dueDate;
+    const dueTime = resolveTimeFromText(originalInput) || data.extractedTask.dueTime;
     const task: TaskItem = {
       id: 'task_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
       title: data.extractedTask.title,
       description: data.extractedTask.description,
       status: 'pending',
       createdAt: new Date().toISOString(),
-      dueDate: data.extractedTask.dueDate,
+      dueDate: formatDueLabel(dueDate, dueTime) || dueDate,
+      dueTime,
     };
     result.newTask = task;
     result.actionMeta = {
@@ -264,8 +260,8 @@ function handleGeminiResponse(data: any, originalInput: string): ProcessResult {
           time: padTime(`${relativeDue.getHours()}:${relativeDue.getMinutes()}`),
         }
       : normalizeReminderSchedule(
-          data.extractedReminder.date || 'dzisiaj',
-          data.extractedReminder.time || '10:00'
+          resolveDueDateFromText(originalInput) || data.extractedReminder.date || 'dzisiaj',
+          resolveTimeFromText(originalInput) || data.extractedReminder.time || '10:00'
         );
     const reminder: ReminderItem = {
       id: 'rem_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
@@ -379,6 +375,8 @@ export function processLocalAssistantMessage(
       title: taskTitle.charAt(0).toUpperCase() + taskTitle.slice(1),
       status: 'pending',
       createdAt: new Date().toISOString(),
+      dueDate: formatDueLabel(resolveDueDateFromText(text), resolveTimeFromText(text)) || undefined,
+      dueTime: resolveTimeFromText(text) || undefined,
     };
 
     return {
@@ -403,7 +401,7 @@ export function processLocalAssistantMessage(
     }
 
     const rawDate = parseReminderDateFromText(text);
-    const rawTime = parseReminderTimeFromText(text) || '10:00';
+    const rawTime = resolveTimeFromText(text) || '10:00';
     return buildReminderResult(remTitle, rawDate, rawTime);
   }
 

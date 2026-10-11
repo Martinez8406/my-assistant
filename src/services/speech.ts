@@ -142,7 +142,8 @@ function speakWithBrowser(
 export function speakText(
   text: string,
   onStart?: () => void,
-  onEnd?: () => void
+  onEnd?: () => void,
+  voiceId?: string
 ) {
   const cleanText = cleanSpeechText(text);
   if (!cleanText) {
@@ -157,7 +158,7 @@ export function speakText(
       const response = await fetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: cleanText }),
+        body: JSON.stringify({ text: cleanText, voiceId }),
       });
 
       if (!response.ok) {

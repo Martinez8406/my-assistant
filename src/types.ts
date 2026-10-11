@@ -13,6 +13,7 @@ export interface TaskItem {
   status: 'pending' | 'completed';
   createdAt: string;
   dueDate?: string;
+  dueTime?: string;
   completedAt?: string;
 }
 
@@ -69,6 +70,7 @@ export interface VoiceMappedNote {
     category?: MemoryItem['category'];
     description?: string;
     dueDate?: string;
+    dueTime?: string;
     date?: string;
     time?: string;
     taskId?: string;

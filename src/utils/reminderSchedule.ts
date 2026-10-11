@@ -29,16 +29,35 @@ const POLISH_MONTHS: Record<string, number> = {
 
 const POLISH_WEEKDAYS: Record<string, number> = {
   niedziela: 0,
-  niedzielę: 0,
-  poniedziałek: 1,
+  niedziele: 0,
+  poniedzialek: 1,
   wtorek: 2,
-  środa: 3,
-  środę: 3,
+  sroda: 3,
+  srode: 3,
+  srody: 3,
   czwartek: 4,
-  piątek: 5,
+  piatek: 5,
   sobota: 6,
-  sobotę: 6,
+  sobote: 6,
 };
+
+const WEEKDAY_NAMES_PL = [
+  'niedziela',
+  'poniedziałek',
+  'wtorek',
+  'środa',
+  'czwartek',
+  'piątek',
+  'sobota',
+];
+
+function foldPl(text: string): string {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/ł/g, 'l')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
 
 export function parseRelativeOffsetMs(text: string): number | null {
   const raw = String(text || '');
@@ -49,6 +68,38 @@ export function parseRelativeOffsetMs(text: string): number | null {
   const hours = raw.match(/za\s+(\d+)\s*(?:godzin[yę]?|h\b)/i);
   if (hours) return Number(hours[1]) * 60 * 60 * 1000;
   return null;
+}
+
+export function resolveTimeFromText(text: string): string | null {
+  const folded = foldPl(text);
+  if (!folded.trim()) return null;
+  if (/\bza\s+\d+\s*(?:minut|min\.?|godzin)/i.test(folded) || /za\s+pol\s+godziny/i.test(folded)) {
+    return null;
+  }
+
+  const withColon =
+    folded.match(/\bo\s+(\d{1,2})[:.](\d{2})\b/) ||
+    folded.match(/\bna\s+(\d{1,2}):(\d{2})\b/) ||
+    folded.match(/\b(\d{1,2}):(\d{2})\b/);
+  if (withColon) return padTime(`${withColon[1]}:${withColon[2]}`);
+
+  const hourWord = folded.match(/\b(?:o|na)\s+godzinie\s+(\d{1,2})\b/);
+  if (hourWord) return padTime(`${hourWord[1]}:00`);
+
+  const hourOnly = folded.match(/\b(?:o|na)\s+(\d{1,2})(?![:.\d/])/);
+  if (hourOnly) {
+    const hour = Number(hourOnly[1]);
+    if (hour >= 0 && hour <= 23) return padTime(`${hour}:00`);
+  }
+
+  return null;
+}
+
+export function formatDueLabel(date?: string | null, time?: string | null): string | undefined {
+  const day = String(date || '').trim();
+  if (!day) return undefined;
+  const clock = String(time || '').trim();
+  return clock ? `${day} o ${clock}` : day;
 }
 
 export function padTime(time: string): string {
@@ -80,6 +131,76 @@ function nextWeekday(from: Date, weekday: number): Date {
   const delta = (weekday - next.getDay() + 7) % 7;
   next.setDate(next.getDate() + delta);
   return next;
+}
+
+/** Next calendar day matching weekday. Today counts if it already is that weekday. */
+export function nextCalendarWeekday(from: Date, weekday: number): Date {
+  const next = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+  const delta = (weekday - next.getDay() + 7) % 7;
+  next.setDate(next.getDate() + delta);
+  return next;
+}
+
+export function formatAssistantClock(now: Date = new Date()): string {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'local';
+  const upcoming: string[] = [];
+  for (let offset = 0; offset <= 7; offset++) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+    upcoming.push(`${WEEKDAY_NAMES_PL[day.getDay()]} ${formatDateYMD(day)}`);
+  }
+  return `Dziś jest ${WEEKDAY_NAMES_PL[now.getDay()]}, ${formatDateYMD(now)}, godz. ${padTime(`${now.getHours()}:${now.getMinutes()}`)} (${tz}). Kalendarz: ${upcoming.join(', ')}. „W najbliższą środę” oznacza najbliższą środę z tej listy, nie zgaduj.`;
+}
+
+/**
+ * Resolve a due date from the user's utterance. Weekday phrases beat a model-guessed YYYY-MM-DD.
+ */
+export function resolveDueDateFromText(text: string, reference: Date = new Date()): string | null {
+  const folded = foldPl(text);
+  if (!folded.trim()) return null;
+
+  const weekdayKey = Object.keys(POLISH_WEEKDAYS).find((key) =>
+    new RegExp(`(^|[^a-z])${key}([^a-z]|$)`).test(folded)
+  );
+  const hasRelative = /\b(pojutrze|jutro|dzisiaj|dzis)\b/.test(folded);
+  const iso = folded.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  const dotted = folded.match(/\b(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?\b/);
+
+  if (weekdayKey && !dotted && !iso) {
+    return formatDateYMD(nextCalendarWeekday(reference, POLISH_WEEKDAYS[weekdayKey]));
+  }
+
+  if (hasRelative && !dotted && !iso) {
+    if (/\bpojutrze\b/.test(folded)) {
+      const next = new Date(reference);
+      next.setDate(next.getDate() + 2);
+      return formatDateYMD(next);
+    }
+    if (/\bjutro\b/.test(folded)) {
+      const next = new Date(reference);
+      next.setDate(next.getDate() + 1);
+      return formatDateYMD(next);
+    }
+    if (/\b(dzisiaj|dzis)\b/.test(folded)) {
+      return formatDateYMD(reference);
+    }
+  }
+
+  if (iso) return iso[1];
+  if (dotted) {
+    const day = Number(dotted[1]);
+    const month = Number(dotted[2]) - 1;
+    let year = dotted[3] ? Number(dotted[3]) : reference.getFullYear();
+    if (year < 100) year += 2000;
+    const parsed = new Date(year, month, day);
+    if (parsed.getMonth() !== month || parsed.getDate() !== day) return null;
+    return formatDateYMD(parsed);
+  }
+
+  if (weekdayKey) {
+    return formatDateYMD(nextCalendarWeekday(reference, POLISH_WEEKDAYS[weekdayKey]));
+  }
+
+  return null;
 }
 
 export function parseReminderDueAt(
@@ -139,7 +260,8 @@ export function parseReminderDueAt(
     }
   }
 
-  const weekdayKey = Object.keys(POLISH_WEEKDAYS).find((key) => raw.includes(key));
+  const foldedRaw = foldPl(raw);
+  const weekdayKey = Object.keys(POLISH_WEEKDAYS).find((key) => foldedRaw.includes(key));
   if (weekdayKey) {
     const next = applyTime(nextWeekday(ref, POLISH_WEEKDAYS[weekdayKey]), time);
     if (next.getTime() <= ref.getTime()) {
