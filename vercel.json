@@ -8,6 +8,12 @@
     },
     "api/assistant/process.ts": {
       "maxDuration": 60
+    },
+    "api/assistant/transcribe.ts": {
+      "maxDuration": 60
+    },
+    "api/assistant/categorize.ts": {
+      "maxDuration": 60
     }
   }
 }

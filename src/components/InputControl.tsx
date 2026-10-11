@@ -103,7 +103,7 @@ export const InputControl: React.FC<InputControlProps> = ({
     <div className="sticky bottom-0 z-20 w-full bg-[#fdfcfb]/95 p-4 sm:p-6 backdrop-blur-xs">
       <div className="mx-auto max-w-2xl">
         {/* Live Speech Recognition Overlay / Transcript Preview */}
-        {isListening && (
+        {(isListening || !!interimTranscript) && (
           <div className="mb-3 flex items-center justify-center gap-2">
             <div className="flex items-center gap-2 rounded-full border border-red-200 bg-red-50/90 px-4 py-1.5 text-xs text-red-700 shadow-xs">
               <span className="relative flex h-2 w-2">
@@ -111,9 +111,9 @@ export const InputControl: React.FC<InputControlProps> = ({
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-red-500"></span>
               </span>
               <span className="font-medium">
-                {interimTranscript
-                  ? `„${interimTranscript}”`
-                  : 'Mów teraz — puść mikrofon, aby wysłać'}
+                {isListening
+                  ? 'Mów teraz — puść mikrofon, aby wysłać'
+                  : interimTranscript}
               </span>
             </div>
           </div>

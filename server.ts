@@ -17,13 +17,14 @@ import {
   upsertCachedReminder,
 } from './src/server/reminderAlerts';
 import { ReminderItem } from './src/types';
+import { transcribeAudio, categorizeTranscript } from './src/server/voiceProcess';
 
 dotenv.config();
 
 const app = express();
 const PORT = 3005;
 
-app.use(express.json());
+app.use(express.json({ limit: '12mb' }));
 
 async function fetchElevenLabsAudio(
   voiceId: string,
@@ -628,6 +629,44 @@ Zwróć odpowiedź w czystym formacie JSON o schemacie:
   } catch (error: any) {
     console.error('Error processing message with Gemini:', error);
     res.json({ useFallback: true, error: error.message });
+  }
+});
+
+app.post('/api/assistant/transcribe', async (req, res) => {
+  try {
+    const audioBase64 = req.body?.audioBase64;
+    const mimeType = req.body?.mimeType;
+    if (!audioBase64 || typeof audioBase64 !== 'string') {
+      res.status(400).json({ error: 'Brak nagrania' });
+      return;
+    }
+    const result = await transcribeAudio({ audioBase64, mimeType });
+    res.json(result);
+  } catch (error: any) {
+    console.error('Voice transcribe failed:', error);
+    res.json({ useFallback: true, error: error?.message || 'transcribe failed' });
+  }
+});
+
+app.post('/api/assistant/categorize', async (req, res) => {
+  try {
+    const transcript = req.body?.transcript;
+    if (!transcript || typeof transcript !== 'string') {
+      res.status(400).json({ error: 'Brak transkrypcji' });
+      return;
+    }
+    const result = await categorizeTranscript({
+      transcript,
+      memories: req.body?.memories || [],
+      tasks: req.body?.tasks || [],
+      reminders: req.body?.reminders || [],
+      conversationHistory: req.body?.conversationHistory || [],
+      currentTime: req.body?.currentTime,
+    });
+    res.json(result);
+  } catch (error: any) {
+    console.error('Voice categorize failed:', error);
+    res.json({ useFallback: true, error: error?.message || 'categorize failed' });
   }
 });
 

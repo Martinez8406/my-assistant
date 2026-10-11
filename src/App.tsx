@@ -17,17 +17,19 @@ import {
   BusyState,
   AssistantStatus,
 } from './types';
+import { speakText, stopSpeaking } from './services/speech';
 import {
-  startSpeechRecognition,
-  stopSpeechRecognition,
-  speakText,
-  stopSpeaking,
-} from './services/speech';
+  cancelVoiceRecording,
+  isVoiceRecordingSupported,
+  startVoiceRecording,
+  stopVoiceRecording,
+} from './utils/voiceRecorder';
+import { categorizeTranscript, transcribeAudio } from './services/voiceProcess';
 import {
   playListenStopSound,
   playSuccessChime,
 } from './utils/audio';
-import { processAssistantMessage } from './services/assistantEngine';
+import { materializeVoiceNotes, processAssistantMessage, ProcessResult } from './services/assistantEngine';
 import {
   fetchServerState,
   saveMemoryToServer,
@@ -188,10 +190,16 @@ export default function App() {
   const [triggeredReminder, setTriggeredReminder] = useState<ReminderItem | null>(null);
   const [remainingBusyTime, setRemainingBusyTime] = useState<string>('');
   const remindersRef = useRef(reminders);
+  const memoriesRef = useRef(memories);
+  const tasksRef = useRef(tasks);
+  const messagesRef = useRef(messages);
   const triggeredReminderRef = useRef(triggeredReminder);
   const voiceEnabledRef = useRef(voiceEnabled);
   const firedReminderIdsRef = useRef<Set<string>>(new Set());
   remindersRef.current = reminders;
+  memoriesRef.current = memories;
+  tasksRef.current = tasks;
+  messagesRef.current = messages;
   triggeredReminderRef.current = triggeredReminder;
   voiceEnabledRef.current = voiceEnabled;
 
@@ -375,6 +383,77 @@ export default function App() {
     return () => clearInterval(interval);
   }, [fireReminder]);
 
+  const persistAssistantResult = useCallback((result: ProcessResult) => {
+    const memoriesToAdd = result.newMemories?.length
+      ? result.newMemories
+      : result.newMemory
+        ? [result.newMemory]
+        : [];
+    const tasksToAdd = result.newTasks?.length
+      ? result.newTasks
+      : result.newTask
+        ? [result.newTask]
+        : [];
+    const remindersToAdd = result.newReminders?.length
+      ? result.newReminders
+      : result.newReminder
+        ? [result.newReminder]
+        : [];
+    const completedIds = result.completedTaskIds?.length
+      ? result.completedTaskIds
+      : result.completedTaskId
+        ? [result.completedTaskId]
+        : [];
+
+    if (memoriesToAdd.length) {
+      setMemories((prev) => [...prev, ...memoriesToAdd]);
+      memoriesToAdd.forEach(saveMemoryToServer);
+    }
+    if (tasksToAdd.length) {
+      setTasks((prev) => [...prev, ...tasksToAdd]);
+      tasksToAdd.forEach(saveTaskToServer);
+    }
+    if (remindersToAdd.length) {
+      setReminders((prev) => [...prev, ...remindersToAdd]);
+      remindersToAdd.forEach(saveReminderToServer);
+      requestReminderNotifications();
+      void sendPresenceToServer(remindersToAdd);
+    }
+    if (completedIds.length) {
+      const doneAt = new Date().toISOString();
+      setTasks((prev) =>
+        prev.map((task) =>
+          completedIds.includes(task.id)
+            ? { ...task, status: 'completed', completedAt: doneAt }
+            : task
+        )
+      );
+      completedIds.forEach((id) => updateTaskStatusOnServer(id, 'completed'));
+    }
+
+    const assistantMsg: ChatMessage = {
+      id: 'asst_' + Date.now(),
+      sender: 'assistant',
+      text: result.reply,
+      timestamp: new Date().toISOString(),
+      actionMeta: result.actionMeta,
+    };
+    setMessages((prev) => [...prev, assistantMsg]);
+    saveMessageToServer(assistantMsg);
+    playSuccessChime();
+
+    if (voiceEnabledRef.current) {
+      setStatus('speaking');
+      speakText(
+        result.reply,
+        () => setStatus('speaking'),
+        () => setStatus('ready')
+      );
+    } else {
+      setStatus('ready');
+    }
+  }, []);
+
   // Main message processor
   const handleSendMessage = useCallback(
     async (text: string) => {
@@ -402,57 +481,7 @@ export default function App() {
           reminders,
           messages
         );
-
-        if (result.newMemory) {
-          setMemories((prev) => [...prev, result.newMemory!]);
-          saveMemoryToServer(result.newMemory!);
-        }
-
-        if (result.newTask) {
-          setTasks((prev) => [...prev, result.newTask!]);
-          saveTaskToServer(result.newTask!);
-        }
-
-        if (result.newReminder) {
-          setReminders((prev) => [...prev, result.newReminder!]);
-          saveReminderToServer(result.newReminder!);
-          requestReminderNotifications();
-          void sendPresenceToServer([result.newReminder!]);
-        }
-
-        if (result.completedTaskId) {
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.id === result.completedTaskId
-                ? { ...t, status: 'completed', completedAt: new Date().toISOString() }
-                : t
-            )
-          );
-          updateTaskStatusOnServer(result.completedTaskId, 'completed');
-        }
-
-        const assistantMsg: ChatMessage = {
-          id: 'asst_' + Date.now(),
-          sender: 'assistant',
-          text: result.reply,
-          timestamp: new Date().toISOString(),
-          actionMeta: result.actionMeta,
-        };
-
-        setMessages((prev) => [...prev, assistantMsg]);
-        saveMessageToServer(assistantMsg);
-        playSuccessChime();
-
-        if (voiceEnabled) {
-          setStatus('speaking');
-          speakText(
-            result.reply,
-            () => setStatus('speaking'),
-            () => setStatus('ready')
-          );
-        } else {
-          setStatus('ready');
-        }
+        persistAssistantResult(result);
       } catch (err) {
         console.error('Error handling message:', err);
         const errorMsg: ChatMessage = {
@@ -468,7 +497,7 @@ export default function App() {
         setIsThinking(false);
       }
     },
-    [memories, tasks, reminders, messages, voiceEnabled]
+    [memories, tasks, reminders, messages, persistAssistantResult]
   );
 
   const micHoldRef = useRef(false);
@@ -476,62 +505,140 @@ export default function App() {
   const isListeningRef = useRef(isListening);
   isListeningRef.current = isListening;
 
+  const processVoiceInBackground = useCallback(
+    async (transcript: string) => {
+      try {
+        const categorized = await categorizeTranscript(transcript, {
+          memories: memoriesRef.current,
+          tasks: tasksRef.current,
+          reminders: remindersRef.current,
+          conversationHistory: messagesRef.current,
+        });
+
+        if (categorized.useFallback || categorized.notes.length === 0) {
+          const result = await processAssistantMessage(
+            transcript,
+            memoriesRef.current,
+            tasksRef.current,
+            remindersRef.current,
+            messagesRef.current
+          );
+          persistAssistantResult(result);
+          return;
+        }
+
+        persistAssistantResult(
+          materializeVoiceNotes(categorized.notes, tasksRef.current, categorized.reply)
+        );
+      } catch (err) {
+        console.error('Voice categorize failed:', err);
+        addSystemMessage('Nie udało się zinterpretować nagrania. Spróbuj ponownie albo wpisz polecenie.');
+        setStatus('ready');
+      } finally {
+        setIsThinking(false);
+        setInterimTranscript('');
+      }
+    },
+    [persistAssistantResult]
+  );
+
+  const processAudio = useCallback(
+    async (blob: Blob, session: number) => {
+      setIsThinking(true);
+      setStatus('thinking');
+      setInterimTranscript('Rozpoznaję mowę...');
+
+      try {
+        const transcript = await transcribeAudio(blob);
+        if (listenSessionRef.current !== session) return;
+        if (!transcript) {
+          addSystemMessage('Nie usłyszałem wypowiedzi. Przytrzymaj mikrofon i spróbuj ponownie.');
+          setStatus('ready');
+          setIsThinking(false);
+          setInterimTranscript('');
+          return;
+        }
+
+        const userMsg: ChatMessage = {
+          id: 'user_' + Date.now(),
+          sender: 'user',
+          text: transcript,
+          timestamp: new Date().toISOString(),
+        };
+        setMessages((prev) => [...prev, userMsg]);
+        saveMessageToServer(userMsg);
+        setInterimTranscript('');
+        await processVoiceInBackground(transcript);
+      } catch (err) {
+        console.error('Voice transcribe failed:', err);
+        if (listenSessionRef.current !== session) return;
+        addSystemMessage(
+          'Nie udało się rozpoznać mowy. Sprawdź mikrofon i połączenie, albo wpisz polecenie.'
+        );
+        setStatus('ready');
+        setIsThinking(false);
+        setInterimTranscript('');
+      }
+    },
+    [processVoiceInBackground]
+  );
+
   const handleStartListening = useCallback(() => {
     if (micHoldRef.current || isThinking) return;
+    if (!isVoiceRecordingSupported()) {
+      addSystemMessage('Ta przeglądarka nie obsługuje nagrywania dźwięku. Możesz pisać na klawiaturze.');
+      return;
+    }
+
     micHoldRef.current = true;
     const session = ++listenSessionRef.current;
-
-    // Stop any TTS first — playing audio often kills Chrome SpeechRecognition.
     stopSpeaking();
     setInterimTranscript('');
-    const started = startSpeechRecognition(
-      (interim) => {
-        if (listenSessionRef.current !== session) return;
-        setInterimTranscript(interim);
-      },
-      (final) => {
-        if (final.trim()) {
-          handleSendMessage(final.trim());
+
+    void startVoiceRecording()
+      .then(() => {
+        if (listenSessionRef.current !== session) {
+          cancelVoiceRecording();
+          return;
         }
-        if (listenSessionRef.current !== session) return;
-        micHoldRef.current = false;
-        setIsListening(false);
-        setStatus('ready');
-        playListenStopSound();
-      },
-      () => {
-        if (listenSessionRef.current !== session) return;
         setIsListening(true);
         setStatus('listening');
-      },
-      () => {
-        if (listenSessionRef.current !== session) return;
-        micHoldRef.current = false;
-        setIsListening(false);
-        setStatus((prev) => (prev === 'listening' ? 'ready' : prev));
-      },
-      (err) => {
-        console.warn('Speech recognition error:', err);
+      })
+      .catch((err: unknown) => {
+        console.warn('Voice recording error:', err);
         if (listenSessionRef.current !== session) return;
         micHoldRef.current = false;
         setIsListening(false);
         setStatus('ready');
-        addSystemMessage(err);
-      }
-    );
-
-    if (!started) {
-      if (listenSessionRef.current === session) {
-        micHoldRef.current = false;
-        setIsListening(false);
-      }
-    }
-  }, [handleSendMessage, isThinking]);
+        const message =
+          err instanceof Error && /NotAllowed|Permission/i.test(err.name + err.message)
+            ? 'Brak zgody na mikrofon. Zezwól w przeglądarce i spróbuj ponownie.'
+            : 'Nie udało się uruchomić mikrofonu. Sprawdź urządzenie audio.';
+        addSystemMessage(message);
+      });
+  }, [isThinking]);
 
   const handleStopListening = useCallback(() => {
     if (!micHoldRef.current && !isListeningRef.current) return;
     micHoldRef.current = false;
-    stopSpeechRecognition();
+    const session = listenSessionRef.current;
+    setIsListening(false);
+    playListenStopSound();
+
+    void stopVoiceRecording().then((blob) => {
+      if (listenSessionRef.current !== session) return;
+      if (!blob) {
+        setStatus((prev) => (prev === 'listening' ? 'ready' : prev));
+        return;
+      }
+      void processAudio(blob, session);
+    });
+  }, [processAudio]);
+
+  useEffect(() => {
+    return () => {
+      cancelVoiceRecording();
+    };
   }, []);
 
   // Toggle Task Completion

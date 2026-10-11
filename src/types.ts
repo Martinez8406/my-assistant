@@ -59,3 +59,19 @@ export interface BusyState {
 }
 
 export type AssistantStatus = 'ready' | 'listening' | 'thinking' | 'speaking' | 'busy';
+
+export type VoiceNoteType = 'MEMORY' | 'TASK' | 'REMINDER' | 'TASK_COMPLETE' | 'REPLY';
+
+export interface VoiceMappedNote {
+  type: VoiceNoteType;
+  content: string;
+  metadata?: {
+    category?: MemoryItem['category'];
+    description?: string;
+    dueDate?: string;
+    date?: string;
+    time?: string;
+    taskId?: string;
+    item?: string;
+  };
+}

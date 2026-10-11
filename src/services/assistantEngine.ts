@@ -1,4 +1,4 @@
-import { MemoryItem, TaskItem, ReminderItem, ChatMessage, ActionMetadata } from '../types';
+import { MemoryItem, TaskItem, ReminderItem, ChatMessage, ActionMetadata, VoiceMappedNote } from '../types';
 import { formatDateYMD, normalizeReminderSchedule, padTime, parseRelativeOffsetMs } from '../utils/reminderSchedule';
 
 export interface ProcessResult {
@@ -7,8 +7,116 @@ export interface ProcessResult {
   newMemory?: MemoryItem;
   newTask?: TaskItem;
   newReminder?: ReminderItem;
+  newMemories?: MemoryItem[];
+  newTasks?: TaskItem[];
+  newReminders?: ReminderItem[];
   completedTaskId?: string;
+  completedTaskIds?: string[];
   actionMeta?: ActionMetadata;
+}
+
+function newEntityId(prefix: string): string {
+  const id =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  return `${prefix}_${id}`;
+}
+
+function matchTaskId(tasks: TaskItem[], note: VoiceMappedNote): string | undefined {
+  if (note.metadata?.taskId && tasks.some((task) => task.id === note.metadata?.taskId)) {
+    return note.metadata.taskId;
+  }
+  const needle = note.content.toLowerCase();
+  if (!needle) return undefined;
+  const found = tasks.find((task) => {
+    if (task.status !== 'pending') return false;
+    const title = task.title.toLowerCase();
+    return title.includes(needle) || needle.includes(title);
+  });
+  return found?.id;
+}
+
+export function materializeVoiceNotes(
+  notes: VoiceMappedNote[],
+  tasks: TaskItem[],
+  replyFallback: string
+): ProcessResult {
+  const newMemories: MemoryItem[] = [];
+  const newTasks: TaskItem[] = [];
+  const newReminders: ReminderItem[] = [];
+  const completedTaskIds: string[] = [];
+  let actionMeta: ActionMetadata | undefined;
+  let intent = 'GENERAL_CHAT';
+
+  for (const note of notes) {
+    if (note.type === 'MEMORY' && note.content.trim()) {
+      const memory: MemoryItem = {
+        id: newEntityId('mem'),
+        content: normalizeMemoryFact(note.content),
+        category: note.metadata?.category || 'general',
+        createdAt: new Date().toISOString(),
+        source: 'voice',
+      };
+      newMemories.push(memory);
+      intent = 'ADD_MEMORY';
+      actionMeta = { type: 'memory_added', title: 'Zapisano w pamięci', data: memory };
+    }
+
+    if (note.type === 'TASK' && note.content.trim()) {
+      const task: TaskItem = {
+        id: newEntityId('task'),
+        title: note.content.charAt(0).toUpperCase() + note.content.slice(1),
+        description: note.metadata?.description,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        dueDate: note.metadata?.dueDate,
+      };
+      newTasks.push(task);
+      intent = 'ADD_TASK';
+      actionMeta = { type: 'task_added', title: 'Dodano nowe zadanie', data: task };
+    }
+
+    if (note.type === 'REMINDER' && note.content.trim()) {
+      const reminder: ReminderItem = {
+        id: newEntityId('rem'),
+        title: note.content,
+        date: note.metadata?.date || formatDateYMD(new Date()),
+        time: padTime(note.metadata?.time || '10:00'),
+        status: 'active',
+        createdAt: new Date().toISOString(),
+      };
+      newReminders.push(reminder);
+      intent = 'ADD_REMINDER';
+      actionMeta = { type: 'reminder_added', title: 'Ustawiono przypomnienie', data: reminder };
+    }
+
+    if (note.type === 'TASK_COMPLETE') {
+      const taskId = matchTaskId(tasks, note);
+      if (taskId && !completedTaskIds.includes(taskId)) {
+        completedTaskIds.push(taskId);
+        intent = 'COMPLETE_TASK';
+        actionMeta = { type: 'task_completed', title: 'Zadanie wykonane' };
+      }
+    }
+  }
+
+  const replyNote = notes.find((note) => note.type === 'REPLY')?.content.trim();
+  const reply = sanitizeMemoryReply(replyNote || replyFallback || 'Przyjąłem.');
+
+  return {
+    reply,
+    intent,
+    newMemory: newMemories[0],
+    newTask: newTasks[0],
+    newReminder: newReminders[0],
+    newMemories,
+    newTasks,
+    newReminders,
+    completedTaskId: completedTaskIds[0],
+    completedTaskIds,
+    actionMeta,
+  };
 }
 
 // Client-side + Server AI processor
