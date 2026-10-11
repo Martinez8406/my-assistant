@@ -1,10 +1,9 @@
-export const runtime = 'nodejs';
-export const maxDuration = 60;
+import type { VercelRequest, VercelResponse } from '../types';
 
-export async function POST(request: Request) {
-  const body = (await request.json().catch(() => null)) as { transcript?: unknown } | null;
-  if (!body?.transcript || typeof body.transcript !== 'string') {
-    return Response.json({ error: 'Brak transkrypcji' }, { status: 400 });
+export default function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
   }
-  return Response.json({ useFallback: true });
+  res.status(200).json({ useFallback: true });
 }

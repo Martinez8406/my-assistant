@@ -1,46 +1,88 @@
-import { hasOpenAiKey, openaiTranscribe } from '../_lib/openai';
+import type { VercelRequest, VercelResponse } from '../types';
 
-export const runtime = 'nodejs';
-export const maxDuration = 60;
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.method === 'GET') {
+    res.status(200).json({
+      ok: true,
+      hasOpenAiKey: Boolean(process.env.OPENAI_API_KEY?.trim()),
+      vercel: Boolean(process.env.VERCEL),
+    });
+    return;
+  }
 
-export async function GET() {
-  return Response.json({
-    ok: true,
-    hasOpenAiKey: hasOpenAiKey(),
-    vercel: Boolean(process.env.VERCEL),
-  });
-}
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
 
-export async function POST(request: Request) {
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  if (!apiKey) {
+    res.status(200).json({
+      useFallback: true,
+      error:
+        'Na Vercel brakuje OPENAI_API_KEY. Dodaj klucz w Settings → Environment Variables i zrób Redeploy.',
+    });
+    return;
+  }
+
   try {
-    if (!hasOpenAiKey()) {
-      return Response.json({
-        useFallback: true,
-        error:
-          'Na Vercel brakuje OPENAI_API_KEY. Dodaj klucz w Settings → Environment Variables i zrób Redeploy.',
-      });
-    }
-
-    const body = (await request.json().catch(() => null)) as
-      | { audioBase64?: unknown; mimeType?: unknown }
-      | null;
+    const body =
+      req.body && typeof req.body === 'object'
+        ? req.body
+        : typeof req.body === 'string'
+          ? JSON.parse(req.body)
+          : {};
     const audioBase64 = body?.audioBase64;
-    const mimeType = body?.mimeType;
+    const mimeType = typeof body?.mimeType === 'string' ? body.mimeType : 'audio/webm';
     if (!audioBase64 || typeof audioBase64 !== 'string') {
-      return Response.json({ error: 'Brak nagrania' }, { status: 400 });
+      res.status(400).json({ error: 'Brak nagrania' });
+      return;
     }
 
-    const transcript = (await openaiTranscribe({
-      audioBase64,
-      mimeType: typeof mimeType === 'string' ? mimeType : undefined,
-    }))
-      .replace(/^["'«»]+|["'«»]+$/g, '')
-      .trim();
+    const binary = atob(audioBase64);
+    const audio = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) audio[i] = binary.charCodeAt(i);
+    if (audio.length < 200) {
+      res.status(200).json({ useFallback: true, error: 'Nagranie jest puste albo za krótkie' });
+      return;
+    }
 
-    return Response.json({ transcript });
+    const filename = mimeType.includes('mp4') || mimeType.includes('m4a')
+      ? 'audio.m4a'
+      : mimeType.includes('wav')
+        ? 'audio.wav'
+        : 'audio.webm';
+    const models = ['gpt-4o-mini-transcribe', 'whisper-1'];
+    let lastError = 'OpenAI transcribe failed';
+
+    for (const model of models) {
+      const form = new FormData();
+      form.append('model', model);
+      form.append('language', 'pl');
+      form.append('response_format', 'json');
+      form.append('file', new Blob([audio], { type: mimeType.split(';')[0] || 'audio/webm' }), filename);
+
+      const openaiRes = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}` },
+        body: form,
+      });
+      const json = (await openaiRes.json()) as { text?: string; error?: { message?: string } };
+      if (openaiRes.ok) {
+        res.status(200).json({
+          transcript: String(json.text || '')
+            .replace(/^["'«»]+|["'«»]+$/g, '')
+            .trim(),
+        });
+        return;
+      }
+      lastError = json.error?.message || `OpenAI transcribe ${openaiRes.status}`;
+    }
+
+    res.status(200).json({ useFallback: true, error: lastError });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('Voice transcribe failed:', message);
-    return Response.json({ useFallback: true, error: message });
+    res.status(200).json({ useFallback: true, error: message });
   }
 }

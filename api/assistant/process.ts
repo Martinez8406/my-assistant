@@ -1,30 +1,82 @@
-import { processAssistantWithGpt } from '../_lib/assistant';
+import type { VercelRequest, VercelResponse } from '../types';
 
-export const runtime = 'nodejs';
-export const maxDuration = 60;
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
 
-export async function POST(request: Request) {
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  if (!apiKey) {
+    res.status(200).json({ useFallback: true, error: 'Brak OPENAI_API_KEY' });
+    return;
+  }
+
   try {
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-    const userMessage = body?.userMessage;
+    const {
+      userMessage,
+      memories = [],
+      tasks = [],
+      reminders = [],
+      conversationHistory = [],
+      currentTime,
+    } = req.body || {};
+
     if (!userMessage || typeof userMessage !== 'string') {
-      return Response.json({ error: 'Brak wiadomości użytkownika' }, { status: 400 });
+      res.status(400).json({ error: 'Brak wiadomości użytkownika' });
+      return;
     }
 
-    const parsedResult = await processAssistantWithGpt({
-      userMessage,
-      memories: Array.isArray(body?.memories) ? body.memories : [],
-      tasks: Array.isArray(body?.tasks) ? body.tasks : [],
-      reminders: Array.isArray(body?.reminders) ? body.reminders : [],
-      conversationHistory: Array.isArray(body?.conversationHistory)
-        ? (body.conversationHistory as Array<{ sender: string; text: string }>)
-        : [],
-      currentTime: typeof body?.currentTime === 'string' ? body.currentTime : undefined,
+    const system = `Jesteś "My Assistant". Odpowiadaj WYŁĄCZNIE po polsku, zwięźle.
+Aktualny czas: ${currentTime || new Date().toISOString()}
+Pamięć: ${JSON.stringify(memories || [])}
+Zadania: ${JSON.stringify(tasks || [])}
+Przypomnienia: ${JSON.stringify(reminders || [])}
+Zwróć TYLKO JSON z polami intent, reply, extractedMemory, extractedTask, extractedReminder, completedTaskId.`;
+
+    const messages = [
+      { role: 'system', content: system },
+      ...((conversationHistory as Array<{ sender: string; text: string }>) || []).slice(-6).map((msg) => ({
+        role: msg.sender === 'user' ? 'user' : 'assistant',
+        content: msg.text,
+      })),
+      { role: 'user', content: userMessage },
+    ];
+
+    const openaiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+        temperature: 0.2,
+        response_format: { type: 'json_object' },
+        messages,
+      }),
     });
-    return Response.json(parsedResult);
+    const data = (await openaiRes.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      error?: { message?: string };
+    };
+    if (!openaiRes.ok) {
+      res.status(200).json({ useFallback: true, error: data.error?.message || `OpenAI ${openaiRes.status}` });
+      return;
+    }
+
+    const raw = String(data.choices?.[0]?.message?.content || '{}')
+      .replace(/^```json\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
+    try {
+      res.status(200).json(JSON.parse(raw));
+    } catch {
+      res.status(200).json({ intent: 'GENERAL_CHAT', reply: raw });
+    }
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('Error processing message with GPT:', message);
-    return Response.json({ useFallback: true, error: message });
+    res.status(200).json({ useFallback: true, error: message });
   }
 }

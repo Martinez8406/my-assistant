@@ -1,31 +1,39 @@
-import { DEFAULT_MODEL_ID, loadAssistantVoices, sanitizeVoiceId } from './_lib/eleven';
+import type { VercelRequest, VercelResponse } from './types';
 
-export const runtime = 'nodejs';
-export const maxDuration = 60;
-
-export async function GET() {
-  try {
-    const data = await loadAssistantVoices();
-    return Response.json(data);
-  } catch (error) {
-    console.error('ElevenLabs voices list failed', error);
-    return Response.json({ error: 'Nie udało się pobrać głosów' }, { status: 500 });
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.method === 'GET') {
+    res.status(200).json({
+      voices: [
+        { voiceId: 'JBFqnCBsd6RMkjVDRZzb', name: 'George', category: 'premade', gender: 'male' },
+        { voiceId: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah', category: 'premade', gender: 'female' },
+        { voiceId: 'XB0fDUnXU5powFXDhCwa', name: 'Charlotte', category: 'premade', gender: 'female' },
+        { voiceId: 'Xb7hH8MSUJpSbSDYk0k2', name: 'Alice', category: 'premade', gender: 'female' },
+        { voiceId: 'nPczCjzI2devNBz1zQrb', name: 'Brian', category: 'premade', gender: 'male' },
+        { voiceId: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', category: 'premade', gender: 'male' },
+        { voiceId: 'pFZP5JQG7xk7SV2X2K7b', name: 'Lily', category: 'premade', gender: 'female' },
+        { voiceId: 'cgSgspJ2msm6clMCkdW9', name: 'Jessica', category: 'premade', gender: 'female' },
+      ],
+      defaultVoiceId: process.env.ELEVENLABS_VOICE_ID || 'JBFqnCBsd6RMkjVDRZzb',
+    });
+    return;
   }
-}
 
-export async function POST(request: Request) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
   try {
     const apiKey = process.env.ELEVENLABS_API_KEY;
     if (!apiKey) {
-      return Response.json({ error: 'TTS niedostępne' }, { status: 503 });
+      res.status(503).json({ error: 'TTS niedostępne' });
+      return;
     }
 
-    const payload = (await request.json().catch(() => null)) as
-      | { text?: unknown; voiceId?: unknown }
-      | null;
-    const rawText = payload?.text;
+    const rawText = req.body?.text;
     if (!rawText || typeof rawText !== 'string' || !rawText.trim()) {
-      return Response.json({ error: 'Brak tekstu do odczytania' }, { status: 400 });
+      res.status(400).json({ error: 'Brak tekstu do odczytania' });
+      return;
     }
 
     const cleanText = rawText
@@ -36,8 +44,8 @@ export async function POST(request: Request) {
       .trim()
       .slice(0, 2500);
 
-    const voiceId = sanitizeVoiceId(payload?.voiceId, sanitizeVoiceId(process.env.ELEVENLABS_VOICE_ID));
-    const modelId = process.env.ELEVENLABS_MODEL_ID || DEFAULT_MODEL_ID;
+    const voiceId = String(req.body?.voiceId || process.env.ELEVENLABS_VOICE_ID || 'JBFqnCBsd6RMkjVDRZzb');
+    const modelId = process.env.ELEVENLABS_MODEL_ID || 'eleven_v4';
 
     const elevenRes = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`,
@@ -58,19 +66,16 @@ export async function POST(request: Request) {
 
     if (!elevenRes.ok) {
       console.error('ElevenLabs TTS failed with status:', elevenRes.status);
-      return Response.json({ error: 'Nie udało się wygenerować głosu' }, { status: 502 });
+      res.status(502).json({ error: 'Nie udało się wygenerować głosu' });
+      return;
     }
 
-    const audio = await elevenRes.arrayBuffer();
-    return new Response(audio, {
-      status: 200,
-      headers: {
-        'Content-Type': 'audio/mpeg',
-        'Cache-Control': 'no-store',
-      },
-    });
+    const audio = Buffer.from(await elevenRes.arrayBuffer());
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).send(audio);
   } catch (error) {
     console.error('ElevenLabs TTS request failed', error);
-    return Response.json({ error: 'Błąd generowania głosu' }, { status: 500 });
+    res.status(500).json({ error: 'Błąd generowania głosu' });
   }
 }
