@@ -29,6 +29,14 @@ function pickMimeType(): string {
   return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || '';
 }
 
+function canUseTimeslice(mimeType: string): boolean {
+  // iOS/Safari mp4 chunks from start(timeslice) do not concatenate into a valid file.
+  if (typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    return false;
+  }
+  return /webm|ogg/i.test(mimeType);
+}
+
 function cleanupStream() {
   if (state.stream) {
     state.stream.getTracks().forEach((track) => {
@@ -106,7 +114,11 @@ export async function startVoiceRecording(): Promise<void> {
     finish(blob);
   };
 
-  recorder.start(120);
+  if (canUseTimeslice(state.mimeType)) {
+    recorder.start(120);
+  } else {
+    recorder.start();
+  }
 }
 
 export function stopVoiceRecording(): Promise<Blob | null> {

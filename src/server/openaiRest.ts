@@ -26,6 +26,24 @@ function normalizeAudioMime(mimeType?: string): string {
   return 'audio/webm';
 }
 
+function detectAudioMime(audio: Buffer, fallback?: string): string {
+  if (audio.length >= 12) {
+    const h4 = audio.toString('ascii', 0, 4);
+    const wave = audio.toString('ascii', 8, 12);
+    const ftyp = audio.toString('ascii', 4, 8);
+    if (h4 === 'RIFF' && wave === 'WAVE') return 'audio/wav';
+    if (h4 === 'OggS') return 'audio/ogg';
+    if (h4 === 'fLaC') return 'audio/flac';
+    if (h4 === 'ID3') return 'audio/mpeg';
+    if (ftyp === 'ftyp') return 'audio/mp4';
+    if (audio[0] === 0x1a && audio[1] === 0x45 && audio[2] === 0xdf && audio[3] === 0xa3) {
+      return 'audio/webm';
+    }
+    if (audio[0] === 0xff && (audio[1] & 0xe0) === 0xe0) return 'audio/mpeg';
+  }
+  return normalizeAudioMime(fallback);
+}
+
 function mimeToFilename(mimeType: string): string {
   if (mimeType.includes('wav')) return 'audio.wav';
   if (mimeType.includes('mpeg') || mimeType.includes('mp3')) return 'audio.mp3';
@@ -150,9 +168,10 @@ export async function openaiTranscribe(input: {
   mimeType?: string;
 }): Promise<string> {
   const apiKey = getApiKey();
-  const mimeType = normalizeAudioMime(input.mimeType);
-  const filename = mimeToFilename(mimeType);
   const audio = Buffer.from(input.audioBase64, 'base64');
+  const mimeType = detectAudioMime(audio, input.mimeType);
+  const filename = mimeToFilename(mimeType);
+  console.log('Transcribe audio', { bytes: audio.length, mimeType, filename });
   if (audio.length < 200) {
     throw new Error('Nagranie jest puste albo za krótkie');
   }
