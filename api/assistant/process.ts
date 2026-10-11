@@ -1,4 +1,4 @@
-import { processAssistantWithGpt } from '../../src/server/assistantProcess';
+import { processAssistantWithGpt } from '../_lib/assistant';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;

@@ -1,4 +1,4 @@
-import { DEFAULT_MODEL_ID, loadAssistantVoices, sanitizeVoiceId } from '../src/server/elevenLabs';
+import { DEFAULT_MODEL_ID, loadAssistantVoices, sanitizeVoiceId } from './_lib/eleven';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;

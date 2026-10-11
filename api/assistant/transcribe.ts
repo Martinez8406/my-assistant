@@ -1,5 +1,4 @@
-import { transcribeAudio } from '../../src/server/voiceProcess';
-import { hasOpenAiKey } from '../../src/server/openaiRest';
+import { hasOpenAiKey, openaiTranscribe } from '../_lib/openai';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -31,11 +30,14 @@ export async function POST(request: Request) {
       return Response.json({ error: 'Brak nagrania' }, { status: 400 });
     }
 
-    const result = await transcribeAudio({
+    const transcript = (await openaiTranscribe({
       audioBase64,
       mimeType: typeof mimeType === 'string' ? mimeType : undefined,
-    });
-    return Response.json(result);
+    }))
+      .replace(/^["'«»]+|["'«»]+$/g, '')
+      .trim();
+
+    return Response.json({ transcript });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('Voice transcribe failed:', message);
