@@ -1,47 +1,30 @@
-import type { VercelRequest, VercelResponse } from '../types';
 import { processAssistantWithGpt } from '../../src/server/assistantProcess';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 
-export const config = {
-  runtime: 'nodejs',
-  maxDuration: 60,
-};
-
-export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method not allowed' });
-    return;
-  }
-
+export async function POST(request: Request) {
   try {
-    const {
-      userMessage,
-      memories = [],
-      tasks = [],
-      reminders = [],
-      conversationHistory = [],
-      currentTime,
-    } = req.body || {};
-
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const userMessage = body?.userMessage;
     if (!userMessage || typeof userMessage !== 'string') {
-      res.status(400).json({ error: 'Brak wiadomości użytkownika' });
-      return;
+      return Response.json({ error: 'Brak wiadomości użytkownika' }, { status: 400 });
     }
 
     const parsedResult = await processAssistantWithGpt({
       userMessage,
-      memories,
-      tasks,
-      reminders,
-      conversationHistory,
-      currentTime,
+      memories: Array.isArray(body?.memories) ? body.memories : [],
+      tasks: Array.isArray(body?.tasks) ? body.tasks : [],
+      reminders: Array.isArray(body?.reminders) ? body.reminders : [],
+      conversationHistory: Array.isArray(body?.conversationHistory)
+        ? (body.conversationHistory as Array<{ sender: string; text: string }>)
+        : [],
+      currentTime: typeof body?.currentTime === 'string' ? body.currentTime : undefined,
     });
-    res.status(200).json(parsedResult);
+    return Response.json(parsedResult);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('Error processing message with GPT:', message);
-    res.status(200).json({ useFallback: true, error: message });
+    return Response.json({ useFallback: true, error: message });
   }
 }
