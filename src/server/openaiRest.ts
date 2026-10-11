@@ -12,6 +12,20 @@ function getApiKey(): string {
   return key;
 }
 
+function normalizeAudioMime(mimeType?: string): string {
+  const raw = String(mimeType || '')
+    .toLowerCase()
+    .split(';')[0]
+    .trim();
+  if (raw.includes('wav')) return 'audio/wav';
+  if (raw.includes('mpeg') || raw.includes('mp3')) return 'audio/mpeg';
+  if (raw.includes('mp4') || raw.includes('m4a')) return 'audio/mp4';
+  if (raw.includes('ogg') || raw.includes('oga')) return 'audio/ogg';
+  if (raw.includes('webm')) return 'audio/webm';
+  if (raw.startsWith('audio/')) return raw;
+  return 'audio/webm';
+}
+
 function mimeToFilename(mimeType: string): string {
   if (mimeType.includes('wav')) return 'audio.wav';
   if (mimeType.includes('mpeg') || mimeType.includes('mp3')) return 'audio.mp3';
@@ -94,15 +108,54 @@ async function openaiPostJson(
   return json;
 }
 
+async function openaiTranscribeRequest(
+  apiKey: string,
+  boundary: string,
+  body: Buffer
+): Promise<{ text?: string; error?: { message?: string } }> {
+  if (process.env.VERCEL) {
+    const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      },
+      body: new Uint8Array(body),
+    });
+    const json = (await res.json()) as { text?: string; error?: { message?: string } };
+    if (!res.ok) {
+      throw new Error(json.error?.message || `OpenAI transcribe ${res.status}`);
+    }
+    return json;
+  }
+
+  const { status, json } = await openaiHttps({
+    path: '/v1/audio/transcriptions',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      'Content-Length': String(body.length),
+    },
+    body,
+  });
+  if (status >= 400) {
+    const err = json.error as { message?: string } | undefined;
+    throw new Error(err?.message || `OpenAI transcribe ${status}`);
+  }
+  return json as { text?: string; error?: { message?: string } };
+}
+
 export async function openaiTranscribe(input: {
   audioBase64: string;
   mimeType?: string;
 }): Promise<string> {
   const apiKey = getApiKey();
-  const mimeType =
-    input.mimeType && input.mimeType.startsWith('audio/') ? input.mimeType : 'audio/wav';
+  const mimeType = normalizeAudioMime(input.mimeType);
   const filename = mimeToFilename(mimeType);
   const audio = Buffer.from(input.audioBase64, 'base64');
+  if (audio.length < 200) {
+    throw new Error('Nagranie jest puste albo za krótkie');
+  }
   let lastError: Error | null = null;
 
   for (const model of TRANSCRIBE_MODELS) {
@@ -130,37 +183,7 @@ export async function openaiTranscribe(input: {
     const body = Buffer.concat([Buffer.from(prefix, 'utf8'), audio, Buffer.from(suffix, 'utf8')]);
 
     try {
-      if (process.env.VERCEL) {
-        const form = new FormData();
-        form.append('model', model);
-        form.append('language', 'pl');
-        form.append('response_format', 'json');
-        form.append('file', new Blob([new Uint8Array(audio)], { type: mimeType }), filename);
-        const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${apiKey}` },
-          body: form,
-        });
-        const json = (await res.json()) as { text?: string; error?: { message?: string } };
-        if (!res.ok) {
-          throw new Error(json.error?.message || `OpenAI transcribe ${res.status}`);
-        }
-        return String(json.text || '').trim();
-      }
-
-      const { status, json } = await openaiHttps({
-        path: '/v1/audio/transcriptions',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': `multipart/form-data; boundary=${boundary}`,
-          'Content-Length': String(body.length),
-        },
-        body,
-      });
-      if (status >= 400) {
-        const err = json.error as { message?: string } | undefined;
-        throw new Error(err?.message || `OpenAI transcribe ${status}`);
-      }
+      const json = await openaiTranscribeRequest(apiKey, boundary, body);
       return String(json.text || '').trim();
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error));

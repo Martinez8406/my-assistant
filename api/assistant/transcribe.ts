@@ -12,8 +12,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const audioBase64 = req.body?.audioBase64;
-    const mimeType = req.body?.mimeType;
+    let body: { audioBase64?: unknown; mimeType?: unknown } = {};
+    if (req.body && typeof req.body === 'object') {
+      body = req.body;
+    } else if (typeof req.body === 'string') {
+      try {
+        body = JSON.parse(req.body);
+      } catch {
+        body = {};
+      }
+    }
+    const audioBase64 = body?.audioBase64;
+    const mimeType = body?.mimeType;
     if (!audioBase64 || typeof audioBase64 !== 'string') {
       res.status(400).json({ error: 'Brak nagrania' });
       return;

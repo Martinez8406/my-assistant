@@ -596,8 +596,11 @@ export default function App() {
       } catch (err) {
         console.error('Voice transcribe failed:', err);
         if (listenSessionRef.current !== session) return;
+        const detail = err instanceof Error ? err.message : '';
         addSystemMessage(
-          'Nie udało się rozpoznać mowy. Sprawdź mikrofon i połączenie, albo wpisz polecenie.'
+          detail && !/failed to fetch|networkerror/i.test(detail)
+            ? detail
+            : 'Nie udało się rozpoznać mowy. Sprawdź mikrofon i połączenie, albo wpisz polecenie.'
         );
         setStatus('ready');
         setIsThinking(false);
