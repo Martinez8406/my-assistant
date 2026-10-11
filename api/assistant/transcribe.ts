@@ -3,7 +3,11 @@ import { transcribeAudio } from '../../src/server/voiceProcess';
 import { hasOpenAiKey } from '../../src/server/openaiRest';
 import type { VercelRequest, VercelResponse } from '../types';
 
+export const runtime = 'nodejs';
+export const maxDuration = 60;
+
 export const config = {
+  runtime: 'nodejs',
   maxDuration: 60,
 };
 

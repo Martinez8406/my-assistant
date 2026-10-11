@@ -1,7 +1,11 @@
 import type { VercelRequest, VercelResponse } from '../types';
 import { processAssistantWithGpt } from '../../src/server/assistantProcess';
 
+export const runtime = 'nodejs';
+export const maxDuration = 60;
+
 export const config = {
+  runtime: 'nodejs',
   maxDuration: 60,
 };
 

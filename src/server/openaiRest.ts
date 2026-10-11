@@ -1,4 +1,3 @@
-import https from 'https';
 
 const CHAT_MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 const TRANSCRIBE_MODELS = [
@@ -52,38 +51,25 @@ function mimeToFilename(mimeType: string): string {
   return 'audio.webm';
 }
 
-function openaiHttps(options: {
+async function openaiHttps(options: {
   path: string;
   headers: Record<string, string>;
   body: Buffer;
 }): Promise<{ status: number; json: Record<string, unknown> }> {
-  return new Promise((resolve, reject) => {
-    const req = https.request(
-      {
-        hostname: 'api.openai.com',
-        path: options.path,
-        method: 'POST',
-        headers: options.headers,
-        rejectUnauthorized: false,
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
-        res.on('end', () => {
-          const raw = Buffer.concat(chunks).toString('utf8');
-          try {
-            const json = JSON.parse(raw || '{}') as Record<string, unknown>;
-            resolve({ status: res.statusCode || 500, json });
-          } catch {
-            reject(new Error(`OpenAI invalid JSON (${res.statusCode}): ${raw.slice(0, 240)}`));
-          }
-        });
-      }
-    );
-    req.on('error', reject);
-    req.write(options.body);
-    req.end();
+  const { nodeHttpsRequest } = await import('./nodeHttps');
+  const { status, buffer } = await nodeHttpsRequest({
+    hostname: 'api.openai.com',
+    path: options.path,
+    method: 'POST',
+    headers: options.headers,
+    body: options.body,
   });
+  const raw = buffer.toString('utf8');
+  try {
+    return { status, json: JSON.parse(raw || '{}') as Record<string, unknown> };
+  } catch {
+    throw new Error(`OpenAI invalid JSON (${status}): ${raw.slice(0, 240)}`);
+  }
 }
 
 async function openaiPostJson(

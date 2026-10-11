@@ -1,4 +1,3 @@
-import https from 'https';
 
 export const DEFAULT_VOICE_ID = 'JBFqnCBsd6RMkjVDRZzb';
 export const DEFAULT_MODEL_ID = 'eleven_v4';
@@ -42,33 +41,21 @@ async function elevenLabsJson(
     return { statusCode: res.status, json };
   }
 
-  return new Promise((resolve, reject) => {
-    const req = https.request(
-      {
-        hostname: 'api.elevenlabs.io',
-        path,
-        method: 'GET',
-        headers: { 'xi-api-key': apiKey, Accept: 'application/json' },
-        rejectUnauthorized: false,
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
-        res.on('end', () => {
-          const text = Buffer.concat(chunks).toString('utf8');
-          let json: unknown = null;
-          try {
-            json = JSON.parse(text);
-          } catch {
-            json = null;
-          }
-          resolve({ statusCode: res.statusCode || 500, json });
-        });
-      }
-    );
-    req.on('error', reject);
-    req.end();
+  const { nodeHttpsRequest } = await import('./nodeHttps');
+  const { status, buffer } = await nodeHttpsRequest({
+    hostname: 'api.elevenlabs.io',
+    path,
+    method: 'GET',
+    headers: { 'xi-api-key': apiKey, Accept: 'application/json' },
   });
+  const text = buffer.toString('utf8');
+  let json: unknown = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = null;
+  }
+  return { statusCode: status, json };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

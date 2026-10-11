@@ -1,7 +1,11 @@
 import type { VercelRequest, VercelResponse } from '../types';
 import { categorizeTranscript } from '../../src/server/voiceProcess';
 
+export const runtime = 'nodejs';
+export const maxDuration = 60;
+
 export const config = {
+  runtime: 'nodejs',
   maxDuration: 60,
 };
 

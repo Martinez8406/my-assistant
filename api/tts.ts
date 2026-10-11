@@ -1,7 +1,11 @@
 import { DEFAULT_MODEL_ID, loadAssistantVoices, sanitizeVoiceId } from '../src/server/elevenLabs';
 import type { VercelRequest, VercelResponse } from './types';
 
+export const runtime = 'nodejs';
+export const maxDuration = 60;
+
 export const config = {
+  runtime: 'nodejs',
   maxDuration: 60,
 };
 
