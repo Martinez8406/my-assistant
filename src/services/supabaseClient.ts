@@ -4,7 +4,7 @@ let client: SupabaseClient | null = null;
 let loading: Promise<SupabaseClient | null> | null = null;
 
 async function loadConfig() {
-  const res = await fetch('/api/auth/config');
+  const res = await fetch('/api/config');
   if (!res.ok) throw new Error('Nie udało się pobrać konfiguracji logowania');
   const data = (await res.json()) as { url?: string; anonKey?: string };
   if (!data.url || !data.anonKey) {

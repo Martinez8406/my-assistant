@@ -1,5 +1,3 @@
-import type { VercelRequest } from '../types';
-
 export type AuthUser = { id: string; email: string };
 
 export const LEGACY_USER_ID = '__legacy__';
@@ -55,10 +53,13 @@ export async function requireUser(req: {
   return verifyAccessToken(bearerToken(req));
 }
 
-export function isCronAuthorized(req: VercelRequest): boolean {
+export function isCronAuthorized(req: {
+  headers?: Record<string, string | string[] | undefined>;
+  query?: Record<string, string | string[] | undefined>;
+}): boolean {
   const secret = process.env.CRON_SECRET?.trim();
   if (!secret) return false;
-  const header = String(req.headers?.authorization || '');
+  const header = String(req.headers?.authorization || req.headers?.Authorization || '');
   if (header === `Bearer ${secret}`) return true;
   const query = req.query?.secret;
   const querySecret = Array.isArray(query) ? query[0] : query;

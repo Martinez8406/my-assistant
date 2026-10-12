@@ -43,7 +43,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const id = parts[1] || queryParam(req, 'id');
 
   try {
-    if (resource === 'auth' && id === 'config' && method === 'GET') {
+    if ((resource === 'config' || (resource === 'auth' && id === 'config')) && method === 'GET') {
       const { url, anonKey } = publicSupabaseConfig();
       res.status(200).json({ url, anonKey });
       return;

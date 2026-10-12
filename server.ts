@@ -122,8 +122,13 @@ app.get('/api/auth/config', (_req, res) => {
   res.json({ url, anonKey: anonKey ? anonKey : '' });
 });
 
+app.get('/api/config', (_req, res) => {
+  const { url, anonKey } = publicSupabaseConfig();
+  res.json({ url, anonKey: anonKey ? anonKey : '' });
+});
+
 app.use('/api', async (req, res, next) => {
-  if (req.path === '/health' || req.path === '/auth/config') {
+  if (req.path === '/health' || req.path === '/auth/config' || req.path === '/config') {
     next();
     return;
   }

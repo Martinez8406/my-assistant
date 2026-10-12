@@ -46,9 +46,9 @@ async function main() {
     if (!ok) failed += 1;
   }
 
-  const config = await request('GET', '/api/auth/config');
+  const config = await request('GET', '/api/config');
   const hasUrl = Boolean((config.json as { url?: string } | null)?.url);
-  console.log(`${config.status === 200 ? 'OK' : 'FAIL'} GET /api/auth/config -> ${config.status}`);
+  console.log(`${config.status === 200 ? 'OK' : 'FAIL'} GET /api/config -> ${config.status}`);
   if (config.status !== 200) failed += 1;
   if (!hasUrl) console.log('PENDING Supabase: dodaj SUPABASE_URL i SUPABASE_ANON_KEY, potem test dwóch użytkowników.');
 
