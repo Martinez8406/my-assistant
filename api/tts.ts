@@ -31,16 +31,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === 'GET') {
     res.status(200).json({
       voices: [
-        { voiceId: 'JBFqnCBsd6RMkjVDRZzb', name: 'George', category: 'premade', gender: 'male' },
-        { voiceId: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah', category: 'premade', gender: 'female' },
-        { voiceId: 'XB0fDUnXU5powFXDhCwa', name: 'Charlotte', category: 'premade', gender: 'female' },
-        { voiceId: 'Xb7hH8MSUJpSbSDYk0k2', name: 'Alice', category: 'premade', gender: 'female' },
-        { voiceId: 'nPczCjzI2devNBz1zQrb', name: 'Brian', category: 'premade', gender: 'male' },
-        { voiceId: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', category: 'premade', gender: 'male' },
-        { voiceId: 'pFZP5JQG7xk7SV2X2K7b', name: 'Lily', category: 'premade', gender: 'female' },
-        { voiceId: 'cgSgspJ2msm6clMCkdW9', name: 'Jessica', category: 'premade', gender: 'female' },
+        { voiceId: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel', category: 'default', gender: 'female' },
+        { voiceId: 'MF3mGyEYCl7XYWbV9V6O', name: 'Elli', category: 'default', gender: 'female' },
+        { voiceId: 'AZnzlk1XvdvUeBnXmlld', name: 'Domi', category: 'default', gender: 'female' },
+        { voiceId: 'piTKgcLEGmPE4e6mEKli', name: 'Nicole', category: 'default', gender: 'female' },
+        { voiceId: 'pNInz6obpgDQGcFmaJgB', name: 'Adam', category: 'default', gender: 'male' },
+        { voiceId: 'ErXwobaYiN019PkySvjV', name: 'Antoni', category: 'default', gender: 'male' },
+        { voiceId: 'TxGEqnHWrfWFTfGW9XjX', name: 'Josh', category: 'default', gender: 'male' },
+        { voiceId: 'VR6AewLTigWG4xSOukaG', name: 'Arnold', category: 'default', gender: 'male' },
       ],
-      defaultVoiceId: process.env.ELEVENLABS_VOICE_ID || 'JBFqnCBsd6RMkjVDRZzb',
+      defaultVoiceId: '21m00Tcm4TlvDq8ikWAM',
     });
     return;
   }
@@ -51,7 +51,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const apiKey = process.env.ELEVENLABS_API_KEY;
+    const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
     if (!apiKey) {
       res.status(503).json({ error: 'TTS niedostępne' });
       return;
@@ -71,7 +71,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .trim()
       .slice(0, 2500);
 
-    const voiceId = String(req.body?.voiceId || process.env.ELEVENLABS_VOICE_ID || 'JBFqnCBsd6RMkjVDRZzb');
+    const allowed = new Set([
+      '21m00Tcm4TlvDq8ikWAM',
+      'MF3mGyEYCl7XYWbV9V6O',
+      'AZnzlk1XvdvUeBnXmlld',
+      'piTKgcLEGmPE4e6mEKli',
+      'pNInz6obpgDQGcFmaJgB',
+      'ErXwobaYiN019PkySvjV',
+      'TxGEqnHWrfWFTfGW9XjX',
+      'VR6AewLTigWG4xSOukaG',
+    ]);
+    const requested = String(req.body?.voiceId || process.env.ELEVENLABS_VOICE_ID || '');
+    const voiceId = allowed.has(requested) ? requested : '21m00Tcm4TlvDq8ikWAM';
     const modelId = process.env.ELEVENLABS_MODEL_ID || 'eleven_v4';
 
     const elevenRes = await fetch(

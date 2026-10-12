@@ -55,7 +55,7 @@ import {
   snoozeReminderByMinutes,
 } from './utils/reminderSchedule';
 
-const DEFAULT_VOICE_ID = 'JBFqnCBsd6RMkjVDRZzb';
+const DEFAULT_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 const VOICE_PREVIEW_TEXT = 'Cześć, tu Twój asystent. Tak będę do Ciebie mówił.';
 
 const INITIAL_MESSAGES: ChatMessage[] = [
@@ -126,7 +126,16 @@ export default function App() {
         if (
           !voiceTouchedRef.current &&
           typeof serverData.voiceId === 'string' &&
-          /^[a-zA-Z0-9_-]{8,64}$/.test(serverData.voiceId)
+          [
+            '21m00Tcm4TlvDq8ikWAM',
+            'MF3mGyEYCl7XYWbV9V6O',
+            'AZnzlk1XvdvUeBnXmlld',
+            'piTKgcLEGmPE4e6mEKli',
+            'pNInz6obpgDQGcFmaJgB',
+            'ErXwobaYiN019PkySvjV',
+            'TxGEqnHWrfWFTfGW9XjX',
+            'VR6AewLTigWG4xSOukaG',
+          ].includes(serverData.voiceId)
         ) {
           setVoiceId(serverData.voiceId);
         }

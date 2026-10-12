@@ -10,14 +10,14 @@ export type AssistantVoice = {
 };
 
 const FALLBACK_VOICES: AssistantVoice[] = [
-  { voiceId: 'JBFqnCBsd6RMkjVDRZzb', name: 'George', category: 'premade', gender: 'male' },
-  { voiceId: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah', category: 'premade', gender: 'female' },
-  { voiceId: 'XB0fDUnXU5powFXDhCwa', name: 'Charlotte', category: 'premade', gender: 'female' },
-  { voiceId: 'Xb7hH8MSUJpSbSDYk0k2', name: 'Alice', category: 'premade', gender: 'female' },
-  { voiceId: 'nPczCjzI2devNBz1zQrb', name: 'Brian', category: 'premade', gender: 'male' },
-  { voiceId: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', category: 'premade', gender: 'male' },
-  { voiceId: 'pFZP5JQG7xk7SV2X2K7b', name: 'Lily', category: 'premade', gender: 'female' },
-  { voiceId: 'cgSgspJ2msm6clMCkdW9', name: 'Jessica', category: 'premade', gender: 'female' },
+  { voiceId: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel', category: 'default', gender: 'female' },
+  { voiceId: 'MF3mGyEYCl7XYWbV9V6O', name: 'Elli', category: 'default', gender: 'female' },
+  { voiceId: 'AZnzlk1XvdvUeBnXmlld', name: 'Domi', category: 'default', gender: 'female' },
+  { voiceId: 'piTKgcLEGmPE4e6mEKli', name: 'Nicole', category: 'default', gender: 'female' },
+  { voiceId: 'pNInz6obpgDQGcFmaJgB', name: 'Adam', category: 'default', gender: 'male' },
+  { voiceId: 'ErXwobaYiN019PkySvjV', name: 'Antoni', category: 'default', gender: 'male' },
+  { voiceId: 'TxGEqnHWrfWFTfGW9XjX', name: 'Josh', category: 'default', gender: 'male' },
+  { voiceId: 'VR6AewLTigWG4xSOukaG', name: 'Arnold', category: 'default', gender: 'male' },
 ];
 
 interface VoicePickerProps {
