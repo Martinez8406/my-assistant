@@ -2,27 +2,6 @@ import type { VercelRequest, VercelResponse } from './types';
 import { isCronAuthorized, publicSupabaseConfig, requireUser } from './_lib/auth';
 import { queryParam, readBody, sendError } from './_lib/http';
 import type { ReminderItem } from './_lib/models';
-import {
-  deleteMemory,
-  deleteReminder,
-  deleteTask,
-  insertCallLog,
-  insertMemory,
-  insertMessage,
-  insertTask,
-  loadAppState,
-  patchReminder,
-  patchTask,
-  PersistError,
-  upsertReminder,
-  upsertSetting,
-} from './_lib/persist';
-import {
-  dispatchDueReminders,
-  getPhoneAlertInfo,
-  notifyReminderOnPhone,
-  sendPhonePush,
-} from './_lib/phonePush';
 
 function slugParts(req: VercelRequest): string[] {
   const raw = req.query?.slug;
@@ -55,6 +34,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         res.status(401).json({ error: 'Unauthorized' });
         return;
       }
+      const { dispatchDueReminders } = await import('./_lib/phonePush');
       const result = await dispatchDueReminders();
       res.status(200).json({ ok: true, ...result, time: new Date().toISOString() });
       return;
@@ -66,6 +46,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return;
     }
     const userId = user.id;
+    const {
+      deleteMemory,
+      deleteReminder,
+      deleteTask,
+      insertCallLog,
+      insertMemory,
+      insertMessage,
+      insertTask,
+      loadAppState,
+      patchReminder,
+      patchTask,
+      upsertReminder,
+      upsertSetting,
+    } = await import('./_lib/persist');
+    const { getPhoneAlertInfo, notifyReminderOnPhone, sendPhonePush } = await import('./_lib/phonePush');
 
     if (resource === 'state') {
       if (method !== 'GET') return methodNotAllowed(res);
@@ -214,8 +209,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     res.status(404).json({ error: 'Not found' });
   } catch (error) {
-    if (error instanceof PersistError) {
-      res.status(error.status).json({ error: error.message });
+    const status =
+      error && typeof error === 'object' && 'status' in error ? Number((error as { status: number }).status) : 0;
+    if (status >= 400 && status < 500) {
+      res.status(status).json({ error: error instanceof Error ? error.message : 'Błąd' });
       return;
     }
     const message = sendError(error);
