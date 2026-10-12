@@ -209,6 +209,7 @@ export default function App() {
   const voiceEnabledRef = useRef(voiceEnabled);
   const voiceIdRef = useRef(voiceId);
   const firedReminderIdsRef = useRef<Set<string>>(new Set());
+  const voiceTouchedRef = useRef(false);
   remindersRef.current = reminders;
   memoriesRef.current = memories;
   tasksRef.current = tasks;
@@ -255,11 +256,15 @@ export default function App() {
           setBusyState(serverData.busyState);
         }
 
-        if (typeof serverData.voiceEnabled === 'boolean') {
+        if (!voiceTouchedRef.current && typeof serverData.voiceEnabled === 'boolean') {
           setVoiceEnabled(serverData.voiceEnabled);
         }
 
-        if (typeof serverData.voiceId === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(serverData.voiceId)) {
+        if (
+          !voiceTouchedRef.current &&
+          typeof serverData.voiceId === 'string' &&
+          /^[a-zA-Z0-9_-]{8,64}$/.test(serverData.voiceId)
+        ) {
           setVoiceId(serverData.voiceId);
         }
       }
@@ -881,10 +886,17 @@ export default function App() {
             setIsDrawerOpen(true);
           }}
           voiceEnabled={voiceEnabled}
-          onToggleVoice={() => setVoiceEnabled((v) => !v)}
+          onToggleVoice={() => {
+            voiceTouchedRef.current = true;
+            setVoiceEnabled((v) => !v);
+          }}
           voiceId={voiceId}
-          onVoiceChange={setVoiceId}
+          onVoiceChange={(nextVoiceId) => {
+            voiceTouchedRef.current = true;
+            setVoiceId(nextVoiceId);
+          }}
           onPreviewVoice={(nextVoiceId) => {
+            voiceTouchedRef.current = true;
             setVoiceId(nextVoiceId);
             speakText(
               VOICE_PREVIEW_TEXT,

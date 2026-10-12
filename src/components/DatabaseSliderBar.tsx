@@ -76,16 +76,7 @@ export const DatabaseSliderBar: React.FC<DatabaseSliderBarProps> = ({
       id="main-database-slider"
       className="w-full bg-[#f6f4ee] border-b border-[#ded7ca] px-3 sm:px-6 py-2.5 shrink-0 z-20 shadow-2xs"
     >
-      <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
-        {/* Left Label */}
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="h-2.5 w-2.5 rounded-full bg-emerald-600 animate-pulse" />
-          <span className="text-[11px] font-extrabold uppercase tracking-widest text-[#1a1a1a]">
-            Baza Asystenta:
-          </span>
-        </div>
-
-        {/* Scroll Arrows + Horizontal Slider */}
+      <div className="max-w-5xl mx-auto flex items-center">
         <div className="relative flex items-center flex-1 min-w-0">
           {/* Left Arrow (Visible on desktop/larger screens) */}
           <button

@@ -120,7 +120,7 @@ export const Header: React.FC<HeaderProps> = ({
             title="Otwórz Bazę Asystenta (Pamięć, Zadania, Przypomnienia, Połączenia)"
           >
             <Database className="h-3.5 w-3.5 text-white shrink-0" />
-            <span className="whitespace-nowrap">Baza</span>
+            <span className="hidden sm:inline whitespace-nowrap">Baza</span>
             <span className="rounded-full bg-white/20 px-1.5 py-0.2 text-[10px] font-bold text-white">
               {memoryCount + taskCount}
             </span>
