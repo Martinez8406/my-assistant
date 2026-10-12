@@ -1,5 +1,6 @@
 export type VercelRequest = {
   method?: string;
+  url?: string;
   body?: any;
   query?: Record<string, string | string[]>;
   headers?: Record<string, string | string[] | undefined>;
