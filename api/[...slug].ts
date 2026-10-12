@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from './types';
+import { isCronAuthorized, publicSupabaseConfig, requireUser } from './_lib/auth';
 import { queryParam, readBody, sendError } from './_lib/http';
 import type { ReminderItem } from './_lib/models';
 import {
@@ -12,6 +13,7 @@ import {
   loadAppState,
   patchReminder,
   patchTask,
+  PersistError,
   upsertReminder,
   upsertSetting,
 } from './_lib/persist';
@@ -41,9 +43,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const id = parts[1] || queryParam(req, 'id');
 
   try {
+    if (resource === 'auth' && id === 'config' && method === 'GET') {
+      const { url, anonKey } = publicSupabaseConfig();
+      res.status(200).json({ url, anonKey });
+      return;
+    }
+
+    if (resource === 'cron' && id === 'reminders') {
+      if (method !== 'GET' && method !== 'POST') return methodNotAllowed(res);
+      if (!isCronAuthorized(req)) {
+        res.status(401).json({ error: 'Unauthorized' });
+        return;
+      }
+      const result = await dispatchDueReminders();
+      res.status(200).json({ ok: true, ...result, time: new Date().toISOString() });
+      return;
+    }
+
+    const user = await requireUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Wymagane logowanie' });
+      return;
+    }
+    const userId = user.id;
+
     if (resource === 'state') {
       if (method !== 'GET') return methodNotAllowed(res);
-      res.status(200).json(await loadAppState());
+      res.status(200).json(await loadAppState(userId));
       return;
     }
 
@@ -55,7 +81,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (resource === 'reminders') {
       if (method === 'POST') {
         const body = readBody(req);
-        const saved = await upsertReminder({
+        const saved = await upsertReminder(userId, {
           id: typeof body.id === 'string' ? body.id : undefined,
           title: typeof body.title === 'string' ? body.title : undefined,
           date: typeof body.date === 'string' ? body.date : undefined,
@@ -72,7 +98,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           return;
         }
         const body = readBody(req);
-        await patchReminder(id, {
+        await patchReminder(userId, id, {
           status: typeof body.status === 'string' ? body.status : undefined,
           date: typeof body.date === 'string' ? body.date : undefined,
           time: typeof body.time === 'string' ? body.time : undefined,
@@ -86,7 +112,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           res.status(400).json({ error: 'Brak identyfikatora' });
           return;
         }
-        await deleteReminder(id);
+        await deleteReminder(userId, id);
         res.status(200).json({ success: true });
         return;
       }
@@ -95,12 +121,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (resource === 'phone-alerts') {
       if (!id && method === 'GET') {
-        res.status(200).json(await getPhoneAlertInfo());
+        res.status(200).json(await getPhoneAlertInfo(userId));
         return;
       }
       if (id === 'test' && method === 'POST') {
-        const ok = await sendPhonePush('Przypomnienie', 'Test alarmu na zablokowanym telefonie');
-        res.status(200).json({ success: ok, ...(await getPhoneAlertInfo()) });
+        const info = await getPhoneAlertInfo(userId);
+        const ok = await sendPhonePush(info.topic, 'Przypomnienie', 'Test alarmu na zablokowanym telefonie');
+        res.status(200).json({ success: ok, ...info });
         return;
       }
       if (id === 'notify' && method === 'POST') {
@@ -109,7 +136,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           res.status(400).json({ error: 'Brak przypomnienia' });
           return;
         }
-        const ok = await notifyReminderOnPhone({
+        const ok = await notifyReminderOnPhone(userId, {
           id: String(reminder.id),
           title: String(reminder.title),
           date: String(reminder.date || ''),
@@ -123,29 +150,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return methodNotAllowed(res);
     }
 
-    if (resource === 'cron' && id === 'reminders') {
-      if (method !== 'GET' && method !== 'POST') return methodNotAllowed(res);
-      const secret = process.env.CRON_SECRET?.trim();
-      if (secret) {
-        const header = String(req.headers?.authorization || '');
-        if (header !== `Bearer ${secret}` && queryParam(req, 'secret') !== secret) {
-          res.status(401).json({ error: 'Unauthorized' });
-          return;
-        }
-      }
-      const result = await dispatchDueReminders();
-      res.status(200).json({ ok: true, ...result, time: new Date().toISOString() });
-      return;
-    }
-
     if (resource === 'memories') {
       if (method === 'POST') {
-        const memId = await insertMemory(readBody(req));
+        const memId = await insertMemory(userId, readBody(req));
         res.status(200).json({ success: true, id: memId });
         return;
       }
       if (method === 'DELETE') {
-        await deleteMemory(id);
+        await deleteMemory(userId, id);
         res.status(200).json({ success: true });
         return;
       }
@@ -154,7 +166,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (resource === 'tasks') {
       if (method === 'POST') {
-        const taskId = await insertTask(readBody(req));
+        const taskId = await insertTask(userId, readBody(req));
         res.status(200).json({ success: true, id: taskId });
         return;
       }
@@ -164,12 +176,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           return;
         }
         const body = readBody(req);
-        await patchTask(id, typeof body.status === 'string' ? body.status : 'pending');
+        await patchTask(userId, id, typeof body.status === 'string' ? body.status : 'pending');
         res.status(200).json({ success: true });
         return;
       }
       if (method === 'DELETE') {
-        await deleteTask(id);
+        await deleteTask(userId, id);
         res.status(200).json({ success: true });
         return;
       }
@@ -177,13 +189,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (resource === 'messages' && method === 'POST') {
-      const msgId = await insertMessage(readBody(req));
+      const msgId = await insertMessage(userId, readBody(req));
       res.status(200).json({ success: true, id: msgId });
       return;
     }
 
     if (resource === 'call-logs' && method === 'POST') {
-      const callId = await insertCallLog(readBody(req));
+      const callId = await insertCallLog(userId, readBody(req));
       res.status(200).json({ success: true, id: callId });
       return;
     }
@@ -195,16 +207,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         res.status(400).json({ error: 'Brak klucza ustawienia' });
         return;
       }
-      await upsertSetting(key, body.value);
+      await upsertSetting(userId, key, body.value);
       res.status(200).json({ success: true });
       return;
     }
 
     res.status(404).json({ error: 'Not found' });
   } catch (error) {
+    if (error instanceof PersistError) {
+      res.status(error.status).json({ error: error.message });
+      return;
+    }
     const message = sendError(error);
-    const code = message.includes('wymagan') ? 400 : 500;
     console.error('Store API failed:', message);
-    res.status(code).json({ error: message });
+    res.status(500).json({ error: message });
   }
 }

@@ -53,7 +53,9 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
 
   useEffect(() => {
     if (!isOpen || activeTab !== 'reminders') return;
-    fetch('/api/phone-alerts')
+    import('../services/supabaseClient')
+      .then(({ authHeaders }) => authHeaders())
+      .then((headers) => fetch('/api/phone-alerts', { headers }))
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!data?.topic) return;
@@ -76,7 +78,8 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
   const handlePhoneTest = async () => {
     setPhoneTestStatus('sending');
     try {
-      const res = await fetch('/api/phone-alerts/test', { method: 'POST' });
+      const { authHeaders } = await import('../services/supabaseClient');
+      const res = await fetch('/api/phone-alerts/test', { method: 'POST', headers: await authHeaders() });
       const data = await res.json();
       setPhoneTestStatus(data?.success ? 'ok' : 'error');
     } catch {

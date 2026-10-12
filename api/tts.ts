@@ -1,6 +1,12 @@
 import type { VercelRequest, VercelResponse } from './types';
+import { requireUser } from './_lib/auth';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (!(await requireUser(req))) {
+    res.status(401).json({ error: 'Wymagane logowanie' });
+    return;
+  }
+
   if (req.method === 'GET') {
     res.status(200).json({
       voices: [

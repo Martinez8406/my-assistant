@@ -155,9 +155,10 @@ export function speakText(
 
   void (async () => {
     try {
+      const { authHeaders } = await import('./supabaseClient');
       const response = await fetch('/api/tts', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await authHeaders(),
         body: JSON.stringify({ text: cleanText, voiceId }),
       });
 

@@ -40,9 +40,10 @@ export async function transcribeAudio(blob: Blob): Promise<string> {
     throw new Error('Nagranie jest za długie na serwer produkcyjny. Powiedz krócej i spróbuj ponownie.');
   }
 
+  const { authHeaders } = await import('./supabaseClient');
   const response = await fetch('/api/assistant/transcribe', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authHeaders(),
     body: JSON.stringify({
       audioBase64,
       mimeType: audioMimeType(blob),
@@ -75,9 +76,10 @@ export async function categorizeTranscript(
     conversationHistory: ChatMessage[];
   }
 ): Promise<VoiceCategorizeResult> {
+  const { authHeaders } = await import('./supabaseClient');
   const response = await fetch('/api/assistant/categorize', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authHeaders(),
     body: JSON.stringify({
       transcript,
       memories: context.memories,

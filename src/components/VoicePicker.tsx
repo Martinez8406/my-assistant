@@ -39,7 +39,9 @@ export const VoicePicker: React.FC<VoicePickerProps> = ({ voiceId, onChange, onP
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/tts')
+    import('../services/supabaseClient')
+      .then(({ authHeaders }) => authHeaders())
+      .then((headers) => fetch('/api/tts', { headers }))
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !Array.isArray(data?.voices) || data.voices.length === 0) return;

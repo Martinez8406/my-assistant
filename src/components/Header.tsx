@@ -1,5 +1,5 @@
 import React from 'react';
-import { Volume2, VolumeX, Database, Clock } from 'lucide-react';
+import { Volume2, VolumeX, Database, Clock, LogOut } from 'lucide-react';
 import { AssistantStatus, BusyState } from '../types';
 import { VoicePicker } from './VoicePicker';
 
@@ -18,6 +18,8 @@ interface HeaderProps {
   taskCount: number;
   remainingBusyTime?: string;
   onCancelBusy: () => void;
+  userEmail?: string;
+  onSignOut?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -35,6 +37,8 @@ export const Header: React.FC<HeaderProps> = ({
   taskCount,
   remainingBusyTime,
   onCancelBusy,
+  userEmail,
+  onSignOut,
 }) => {
   return (
     <header className="sticky top-0 z-30 w-full bg-[#fdfcfb]/95 backdrop-blur-xs border-b border-[#e8e4df]">
@@ -125,6 +129,17 @@ export const Header: React.FC<HeaderProps> = ({
               {memoryCount + taskCount}
             </span>
           </button>
+
+          {onSignOut ? (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-[#e8e4df] bg-white text-[#1a1a1a] hover:bg-[#f7f5f2]"
+              title={userEmail ? `Wyloguj (${userEmail})` : 'Wyloguj'}
+            >
+              <LogOut className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+            </button>
+          ) : null}
 
           <VoicePicker
             voiceId={voiceId}

@@ -3,11 +3,11 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { persistNtfyTopic, scheduleReminderPush, sendPhonePush as sendPhonePushRemote } from '../../api/_lib/phonePush';
+import { dispatchDueReminders as dispatchPhonePushes } from '../../api/_lib/phonePush';
 import { ReminderItem } from '../types';
 import { getReminderDueAt, isReminderDue } from '../utils/reminderSchedule';
 import { getDb, schema } from '../db';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 const PRESENCE_TTL_MS = 20_000;
 const DISPATCH_EVERY_MS = 5_000;
@@ -90,21 +90,6 @@ export function getPhoneAlertInfo() {
   };
 }
 
-export async function notifyReminderOnPhone(reminder: ReminderItem): Promise<boolean> {
-  if (phoneNotifiedIds.has(reminder.id)) return true;
-  const topic = getNtfyTopic();
-  if (topic) await persistNtfyTopic(topic);
-  const ok = await scheduleReminderPush(reminder);
-  if (ok) phoneNotifiedIds.add(reminder.id);
-  return ok;
-}
-
-export async function sendPhonePush(title: string, body: string): Promise<boolean> {
-  const topic = getNtfyTopic();
-  if (topic) await persistNtfyTopic(topic);
-  return sendPhonePushRemote(title, body);
-}
-
 function escapeXml(value: string) {
   return String(value || '')
     .replace(/&/g, '&amp;')
@@ -177,18 +162,20 @@ async function loadReminders(): Promise<ReminderItem[]> {
     try {
       const db = getDb();
       const rows = await db.select().from(schema.reminders);
-      return rows.map((row) => {
-        const reminder: ReminderItem = {
-          id: row.id,
-          title: row.title,
-          date: row.date,
-          time: row.time,
-          status: (row.status as ReminderItem['status']) || 'active',
-          createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
-        };
-        reminderCache.set(reminder.id, reminder);
-        return reminder;
-      });
+      return rows
+        .filter((row) => row.userId)
+        .map((row) => {
+          const reminder: ReminderItem = {
+            id: row.id,
+            title: row.title,
+            date: row.date,
+            time: row.time,
+            status: (row.status as ReminderItem['status']) || 'active',
+            createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
+          };
+          reminderCache.set(reminder.id, reminder);
+          return reminder;
+        });
     } catch (error) {
       console.warn('Could not load reminders for dispatcher:', error);
     }
@@ -206,7 +193,13 @@ async function markTriggered(id: string) {
   if (!hasDatabase()) return;
   try {
     const db = getDb();
-    await db.update(schema.reminders).set({ status: 'triggered' }).where(eq(schema.reminders.id, id));
+    const rows = await db.select({ userId: schema.reminders.userId }).from(schema.reminders).where(eq(schema.reminders.id, id));
+    const ownerId = rows[0]?.userId;
+    if (!ownerId) return;
+    await db
+      .update(schema.reminders)
+      .set({ status: 'triggered' })
+      .where(and(eq(schema.reminders.id, id), eq(schema.reminders.userId, ownerId)));
   } catch (error) {
     console.warn('Could not mark reminder as triggered:', error);
   }
@@ -223,9 +216,7 @@ async function dispatchDueReminders() {
     const due = getReminderDueAt(reminder);
     if (!due || now - due.getTime() > MAX_OVERDUE_MS) continue;
 
-    if (!phoneNotifiedIds.has(reminder.id)) {
-      void notifyReminderOnPhone(reminder);
-    }
+    phoneNotifiedIds.add(reminder.id);
 
     // Open computer tab already shows the in-app banner. Phone still gets the push above.
     if (isAssistantTabOpen()) continue;
@@ -239,10 +230,10 @@ async function dispatchDueReminders() {
 export function startReminderDispatcher() {
   if (dispatcherStarted || process.env.VERCEL) return;
   dispatcherStarted = true;
-  const topic = getNtfyTopic();
-  if (topic) void persistNtfyTopic(topic);
+  void dispatchPhonePushes();
   void dispatchDueReminders();
   setInterval(() => {
+    void dispatchPhonePushes();
     void dispatchDueReminders();
   }, DISPATCH_EVERY_MS);
 }

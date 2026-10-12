@@ -30,6 +30,8 @@ import {
   playSuccessChime,
 } from './utils/audio';
 import { materializeVoiceNotes, processAssistantMessage, ProcessResult } from './services/assistantEngine';
+import { useAuth } from './auth/AuthContext';
+import { readScoped, writeScoped } from './services/localStore';
 import {
   fetchServerState,
   saveMemoryToServer,
@@ -56,51 +58,6 @@ import {
 const DEFAULT_VOICE_ID = 'JBFqnCBsd6RMkjVDRZzb';
 const VOICE_PREVIEW_TEXT = 'Cześć, tu Twój asystent. Tak będę do Ciebie mówił.';
 
-const INITIAL_MEMORIES: MemoryItem[] = [
-  {
-    id: 'mem_init_1',
-    content: 'Piotr Kowalski jest moim mechanikiem i zajmuje się Volvo.',
-    category: 'person',
-    createdAt: new Date().toISOString(),
-    source: 'voice',
-  },
-  {
-    id: 'mem_init_2',
-    content: 'Kod do domofonu to 4821.',
-    category: 'code_pin',
-    createdAt: new Date().toISOString(),
-    source: 'voice',
-  },
-];
-
-const INITIAL_TASKS: TaskItem[] = [
-  {
-    id: 'task_init_1',
-    title: 'Wysłać fakturę do Marcina',
-    status: 'pending',
-    createdAt: new Date().toISOString(),
-    dueDate: 'dzisiaj',
-  },
-  {
-    id: 'task_init_2',
-    title: 'Zadzwonić do mechanika',
-    status: 'completed',
-    createdAt: new Date().toISOString(),
-    completedAt: new Date().toISOString(),
-  },
-];
-
-const INITIAL_REMINDERS: ReminderItem[] = [
-  {
-    id: 'rem_init_1',
-    title: 'Zadzwonić do mechanika Piotra',
-    date: 'jutro',
-    time: '10:00',
-    status: 'active',
-    createdAt: new Date().toISOString(),
-  },
-];
-
 const INITIAL_MESSAGES: ChatMessage[] = [
   {
     id: 'msg_welcome',
@@ -111,84 +68,19 @@ const INITIAL_MESSAGES: ChatMessage[] = [
 ];
 
 export default function App() {
-  // State persistence via localStorage + PostgreSQL Sync
-  const [messages, setMessages] = useState<ChatMessage[]>(() => {
-    try {
-      const saved = localStorage.getItem('my_assistant_messages');
-      return saved ? JSON.parse(saved) : INITIAL_MESSAGES;
-    } catch {
-      return INITIAL_MESSAGES;
-    }
-  });
+  const { user, signOut } = useAuth();
+  const userId = user.id;
+  const [hydrated, setHydrated] = useState(false);
 
-  const [memories, setMemories] = useState<MemoryItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('my_assistant_memories');
-      return saved ? JSON.parse(saved) : INITIAL_MEMORIES;
-    } catch {
-      return INITIAL_MEMORIES;
-    }
-  });
+  const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
 
-  const [tasks, setTasks] = useState<TaskItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('my_assistant_tasks');
-      return saved ? JSON.parse(saved) : INITIAL_TASKS;
-    } catch {
-      return INITIAL_TASKS;
-    }
-  });
-
-  const [reminders, setReminders] = useState<ReminderItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('my_assistant_reminders');
-      return saved ? JSON.parse(saved) : INITIAL_REMINDERS;
-    } catch {
-      return INITIAL_REMINDERS;
-    }
-  });
-
-  const [callLogs, setCallLogs] = useState<CallLogItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('my_assistant_call_logs');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [busyState, setBusyState] = useState<BusyState>(() => {
-    try {
-      const saved = localStorage.getItem('my_assistant_busy_state');
-      if (saved) {
-        const parsed: BusyState = JSON.parse(saved);
-        if (parsed.isBusy && parsed.untilTimestamp && parsed.untilTimestamp > Date.now()) {
-          return parsed;
-        }
-      }
-      return { isBusy: false, untilTimestamp: null };
-    } catch {
-      return { isBusy: false, untilTimestamp: null };
-    }
-  });
-
-  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('my_assistant_voice_enabled');
-      return saved !== null ? JSON.parse(saved) : true;
-    } catch {
-      return true;
-    }
-  });
-
-  const [voiceId, setVoiceId] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('my_assistant_voice_id');
-      return saved && /^[a-zA-Z0-9_-]{8,64}$/.test(saved) ? saved : DEFAULT_VOICE_ID;
-    } catch {
-      return DEFAULT_VOICE_ID;
-    }
-  });
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [reminders, setReminders] = useState<ReminderItem[]>([]);
+  const [callLogs, setCallLogs] = useState<CallLogItem[]>([]);
+  const [busyState, setBusyState] = useState<BusyState>({ isBusy: false, untilTimestamp: null });
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [voiceId, setVoiceId] = useState(DEFAULT_VOICE_ID);
 
   // UI state
   const [status, setStatus] = useState<AssistantStatus>('ready');
@@ -222,44 +114,15 @@ export default function App() {
   const syncStateFromDatabase = useCallback(() => {
     fetchServerState().then((serverData) => {
       if (serverData && serverData.hasDatabase) {
-        if (serverData.memories && serverData.memories.length > 0) {
-          setMemories(serverData.memories);
-        } else {
-          INITIAL_MEMORIES.forEach(saveMemoryToServer);
-        }
-
-        if (serverData.tasks && serverData.tasks.length > 0) {
-          setTasks(serverData.tasks);
-        } else {
-          INITIAL_TASKS.forEach(saveTaskToServer);
-        }
-
-        if (Array.isArray(serverData.reminders) && serverData.reminders.length > 0) {
-          setReminders((prev) => {
-            const merged = new Map(prev.map((item) => [item.id, item]));
-            for (const item of serverData.reminders!) merged.set(item.id, item);
-            return [...merged.values()];
-          });
-        }
-
-        if (serverData.callLogs && serverData.callLogs.length > 0) {
-          setCallLogs(serverData.callLogs);
-        }
-
-        if (serverData.messages && serverData.messages.length > 0) {
-          setMessages(serverData.messages);
-        } else {
-          INITIAL_MESSAGES.forEach(saveMessageToServer);
-        }
-
-        if (serverData.busyState) {
-          setBusyState(serverData.busyState);
-        }
-
+        setMemories(Array.isArray(serverData.memories) ? serverData.memories : []);
+        setTasks(Array.isArray(serverData.tasks) ? serverData.tasks : []);
+        setReminders(Array.isArray(serverData.reminders) ? serverData.reminders : []);
+        setCallLogs(Array.isArray(serverData.callLogs) ? serverData.callLogs : []);
+        setMessages(serverData.messages?.length ? serverData.messages : INITIAL_MESSAGES);
+        if (serverData.busyState) setBusyState(serverData.busyState);
         if (!voiceTouchedRef.current && typeof serverData.voiceEnabled === 'boolean') {
           setVoiceEnabled(serverData.voiceEnabled);
         }
-
         if (
           !voiceTouchedRef.current &&
           typeof serverData.voiceId === 'string' &&
@@ -267,11 +130,26 @@ export default function App() {
         ) {
           setVoiceId(serverData.voiceId);
         }
+      } else if (!serverData) {
+        setMemories(readScoped(userId, 'memories', []));
+        setTasks(readScoped(userId, 'tasks', []));
+        setReminders(readScoped(userId, 'reminders', []));
+        setCallLogs(readScoped(userId, 'call_logs', []));
+        setMessages(readScoped(userId, 'messages', INITIAL_MESSAGES));
       }
+      setHydrated(true);
     });
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
+    setHydrated(false);
+    setMessages(INITIAL_MESSAGES);
+    setMemories([]);
+    setTasks([]);
+    setReminders([]);
+    setCallLogs([]);
+    firedReminderIdsRef.current = new Set();
+    voiceTouchedRef.current = false;
     syncStateFromDatabase();
     window.addEventListener('focus', syncStateFromDatabase);
     const interval = setInterval(syncStateFromDatabase, 8000);
@@ -279,7 +157,7 @@ export default function App() {
       window.removeEventListener('focus', syncStateFromDatabase);
       clearInterval(interval);
     };
-  }, [syncStateFromDatabase]);
+  }, [userId, syncStateFromDatabase]);
 
   useEffect(() => {
     const ping = () => {
@@ -293,43 +171,50 @@ export default function App() {
       clearInterval(interval);
       window.removeEventListener('pagehide', onPageHide);
     };
-  }, []);
-
-  // Sync to localStorage
-  useEffect(() => {
-    localStorage.setItem('my_assistant_messages', JSON.stringify(messages));
-  }, [messages]);
+  }, [userId]);
 
   useEffect(() => {
-    localStorage.setItem('my_assistant_memories', JSON.stringify(memories));
-  }, [memories]);
+    if (!hydrated) return;
+    writeScoped(userId, 'messages', messages);
+  }, [messages, hydrated, userId]);
 
   useEffect(() => {
-    localStorage.setItem('my_assistant_tasks', JSON.stringify(tasks));
-  }, [tasks]);
+    if (!hydrated) return;
+    writeScoped(userId, 'memories', memories);
+  }, [memories, hydrated, userId]);
 
   useEffect(() => {
-    localStorage.setItem('my_assistant_reminders', JSON.stringify(reminders));
-  }, [reminders]);
+    if (!hydrated) return;
+    writeScoped(userId, 'tasks', tasks);
+  }, [tasks, hydrated, userId]);
 
   useEffect(() => {
-    localStorage.setItem('my_assistant_call_logs', JSON.stringify(callLogs));
-  }, [callLogs]);
+    if (!hydrated) return;
+    writeScoped(userId, 'reminders', reminders);
+  }, [reminders, hydrated, userId]);
 
   useEffect(() => {
-    localStorage.setItem('my_assistant_busy_state', JSON.stringify(busyState));
+    if (!hydrated) return;
+    writeScoped(userId, 'call_logs', callLogs);
+  }, [callLogs, hydrated, userId]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    writeScoped(userId, 'busy_state', busyState);
     saveSettingToServer('busy_state', busyState);
-  }, [busyState]);
+  }, [busyState, hydrated, userId]);
 
   useEffect(() => {
-    localStorage.setItem('my_assistant_voice_enabled', JSON.stringify(voiceEnabled));
+    if (!hydrated) return;
+    writeScoped(userId, 'voice_enabled', voiceEnabled);
     saveSettingToServer('voice_enabled', voiceEnabled);
-  }, [voiceEnabled]);
+  }, [voiceEnabled, hydrated, userId]);
 
   useEffect(() => {
-    localStorage.setItem('my_assistant_voice_id', voiceId);
+    if (!hydrated) return;
+    writeScoped(userId, 'voice_id', voiceId);
     saveSettingToServer('voice_id', voiceId);
-  }, [voiceId]);
+  }, [voiceId, hydrated, userId]);
 
   // Busy mode countdown timer
   useEffect(() => {
@@ -377,10 +262,12 @@ export default function App() {
     setTriggeredReminder(triggered);
     updateReminderOnServer(reminder.id, { status: 'triggered' });
     showDesktopReminder(triggered);
-    void fetch('/api/phone-alerts/notify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(reminder),
+    void import('./services/supabaseClient').then(async ({ authHeaders }) => {
+      await fetch('/api/phone-alerts/notify', {
+        method: 'POST',
+        headers: await authHeaders(),
+        body: JSON.stringify(reminder),
+      });
     }).catch(() => {
       // Phone push is best-effort; in-app alert still shows.
     });
@@ -909,6 +796,10 @@ export default function App() {
           taskCount={tasks.filter((t) => t.status === 'pending').length}
           remainingBusyTime={remainingBusyTime}
           onCancelBusy={handleCancelBusy}
+          userEmail={user.email}
+          onSignOut={() => {
+            void signOut();
+          }}
         />
 
         {/* Universal Database Slider Bar (Visible on desktop & mobile under Header) */}

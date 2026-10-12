@@ -1,7 +1,8 @@
-import { pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, primaryKey } from 'drizzle-orm/pg-core';
 
 export const memories = pgTable('memories', {
   id: text('id').primaryKey(),
+  userId: text('user_id'),
   content: text('content').notNull(),
   category: text('category').default('general'),
   source: text('source').default('voice'),
@@ -10,6 +11,7 @@ export const memories = pgTable('memories', {
 
 export const tasks = pgTable('tasks', {
   id: text('id').primaryKey(),
+  userId: text('user_id'),
   title: text('title').notNull(),
   description: text('description'),
   status: text('status').default('pending').notNull(),
@@ -20,6 +22,7 @@ export const tasks = pgTable('tasks', {
 
 export const reminders = pgTable('reminders', {
   id: text('id').primaryKey(),
+  userId: text('user_id'),
   title: text('title').notNull(),
   date: text('date').notNull(),
   time: text('time').notNull(),
@@ -29,6 +32,7 @@ export const reminders = pgTable('reminders', {
 
 export const callLogs = pgTable('call_logs', {
   id: text('id').primaryKey(),
+  userId: text('user_id'),
   caller: text('caller').notNull(),
   phone: text('phone'),
   subject: text('subject').notNull(),
@@ -40,14 +44,20 @@ export const callLogs = pgTable('call_logs', {
 
 export const chatMessages = pgTable('chat_messages', {
   id: text('id').primaryKey(),
+  userId: text('user_id'),
   sender: text('sender').notNull(),
   text: text('text').notNull(),
   actionMeta: text('action_meta'),
   timestamp: timestamp('timestamp').defaultNow().notNull(),
 });
 
-export const assistantSettings = pgTable('assistant_settings', {
-  key: text('key').primaryKey(),
-  value: text('value').notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+export const assistantSettings = pgTable(
+  'assistant_settings',
+  {
+    userId: text('user_id').notNull(),
+    key: text('key').notNull(),
+    value: text('value').notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.key] })]
+);

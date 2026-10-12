@@ -59,9 +59,10 @@ export const CallSimulatorModal: React.FC<CallSimulatorModalProps> = ({
 
   const fetchCallData = async (scenario: string) => {
     try {
+      const { authHeaders } = await import('../services/supabaseClient');
       const res = await fetch('/api/assistant/simulate-call', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await authHeaders(),
         body: JSON.stringify({ scenarioType: scenario }),
       });
       if (res.ok) {

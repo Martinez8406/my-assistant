@@ -3,20 +3,30 @@ import path from 'path';
 import https from 'https';
 import dotenv from 'dotenv';
 import { processAssistantWithGpt } from './src/server/assistantProcess';
-import { getDb, schema } from './src/db';
-import { eq, desc } from 'drizzle-orm';
+import { publicSupabaseConfig, requireUser } from './api/_lib/auth';
 import {
-  getCachedReminder,
-  getPhoneAlertInfo,
+  deleteMemory,
+  deleteReminder,
+  deleteTask,
+  insertCallLog,
+  insertMemory,
+  insertMessage,
+  insertTask,
+  loadAppState,
+  patchReminder,
+  patchTask,
+  PersistError,
+  upsertReminder,
+  upsertSetting,
+} from './api/_lib/persist';
+import { getPhoneAlertInfo, notifyReminderOnPhone, sendPhonePush } from './api/_lib/phonePush';
+import {
   noteClientLeaving,
   noteClientPresence,
   removeCachedReminder,
-  notifyReminderOnPhone,
-  sendPhonePush,
   startReminderDispatcher,
   upsertCachedReminder,
 } from './src/server/reminderAlerts';
-import { ReminderItem } from './src/types';
 import { transcribeAudio, categorizeTranscript } from './src/server/voiceProcess';
 import {
   DEFAULT_MODEL_ID,
@@ -89,320 +99,127 @@ async function fetchElevenLabsAudio(
   });
 }
 
+function authUserId(req: express.Request): string {
+  return (req as { authUser?: { id: string } }).authUser?.id || '';
+}
+
+function persistFail(res: express.Response, error: unknown) {
+  if (error instanceof PersistError) {
+    res.status(error.status).json({ error: error.message });
+    return;
+  }
+  const message = error instanceof Error ? error.message : 'Unknown error';
+  res.status(500).json({ error: message });
+}
+
 // Health check
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', time: new Date().toISOString() });
+});
+
+app.get('/api/auth/config', (_req, res) => {
+  const { url, anonKey } = publicSupabaseConfig();
+  res.json({ url, anonKey: anonKey ? anonKey : '' });
+});
+
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health' || req.path === '/auth/config') {
+    next();
+    return;
+  }
+  const user = await requireUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Wymagane logowanie' });
+    return;
+  }
+  (req as { authUser?: { id: string; email: string } }).authUser = user;
+  next();
 });
 
 // ----------------------------------------------------
 // DATABASE SYNC & PERSISTENCE ENDPOINTS (PostgreSQL / Cloud SQL)
 // ----------------------------------------------------
 
-// Load full state from PostgreSQL
-app.get('/api/state', async (_req, res) => {
+app.get('/api/state', async (req, res) => {
   try {
-    if (!process.env.DATABASE_URL) {
-      res.json({ hasDatabase: false });
-      return;
-    }
-
-    const db = getDb();
-    const [allMemories, allTasks, allReminders, allCallLogs, allMessages, settings] = await Promise.all([
-      db.select().from(schema.memories).orderBy(desc(schema.memories.createdAt)),
-      db.select().from(schema.tasks).orderBy(desc(schema.tasks.createdAt)),
-      db.select().from(schema.reminders).orderBy(desc(schema.reminders.createdAt)),
-      db.select().from(schema.callLogs).orderBy(desc(schema.callLogs.timestamp)),
-      db.select().from(schema.chatMessages).orderBy(schema.chatMessages.timestamp),
-      db.select().from(schema.assistantSettings),
-    ]);
-
-    const formattedMessages = allMessages.map((m) => ({
-      id: m.id,
-      sender: m.sender,
-      text: m.text,
-      timestamp: m.timestamp.toISOString(),
-      actionMeta: m.actionMeta ? JSON.parse(m.actionMeta) : undefined,
-    }));
-
-    const formattedMemories = allMemories.map((m) => ({
-      id: m.id,
-      content: m.content,
-      category: m.category || 'general',
-      source: m.source || 'voice',
-      createdAt: m.createdAt.toISOString(),
-    }));
-
-    const formattedTasks = allTasks.map((t) => ({
-      id: t.id,
-      title: t.title,
-      description: t.description || undefined,
-      status: t.status as 'pending' | 'completed',
-      dueDate: t.dueDate || undefined,
-      createdAt: t.createdAt.toISOString(),
-      completedAt: t.completedAt ? t.completedAt.toISOString() : undefined,
-    }));
-
-    const formattedReminders = allReminders.map((r) => ({
-      id: r.id,
-      title: r.title,
-      date: r.date,
-      time: r.time,
-      status: r.status as 'active' | 'completed' | 'dismissed',
-      createdAt: r.createdAt.toISOString(),
-    }));
-
-    const formattedCalls = allCallLogs.map((c) => ({
-      id: c.id,
-      caller: c.caller,
-      phone: c.phone || '',
-      subject: c.subject,
-      summary: c.summary,
-      actionTask: c.actionTask || undefined,
-      transcript: c.transcript ? JSON.parse(c.transcript) : [],
-      timestamp: c.timestamp.toISOString(),
-    }));
-
-    let busyState = { isBusy: false, untilTimestamp: null };
-    let voiceEnabled = true;
-    let voiceId: string | undefined;
-
-    for (const setting of settings) {
-      if (setting.key === 'busy_state') {
-        try {
-          busyState = JSON.parse(setting.value);
-        } catch {}
-      } else if (setting.key === 'voice_enabled') {
-        try {
-          voiceEnabled = JSON.parse(setting.value);
-        } catch {}
-      } else if (setting.key === 'voice_id') {
-        try {
-          const parsed = JSON.parse(setting.value);
-          voiceId = sanitizeVoiceId(typeof parsed === 'string' ? parsed : setting.value, '');
-        } catch {
-          voiceId = sanitizeVoiceId(setting.value, '');
-        }
-        if (!voiceId) voiceId = undefined;
-      }
-    }
-
-    res.json({
-      hasDatabase: true,
-      memories: formattedMemories,
-      tasks: formattedTasks,
-      reminders: formattedReminders,
-      callLogs: formattedCalls,
-      messages: formattedMessages,
-      busyState,
-      voiceEnabled,
-      voiceId,
-    });
-  } catch (error: any) {
-    console.error('Error fetching state from PostgreSQL:', error);
-    res.status(500).json({ error: error.message });
+    res.json(await loadAppState(authUserId(req)));
+  } catch (error) {
+    persistFail(res, error);
   }
 });
 
-// Create Memory
 app.post('/api/memories', async (req, res) => {
   try {
-    const { id, content, category, source } = req.body;
-    if (!content) {
-      res.status(400).json({ error: 'Treść pamięci jest wymagana' });
-      return;
-    }
-    const memId = id || 'mem_' + Date.now();
-    if (process.env.DATABASE_URL) {
-      const db = getDb();
-      await db.insert(schema.memories).values({
-        id: memId,
-        content,
-        category: category || 'general',
-        source: source || 'voice',
-        createdAt: new Date(),
-      });
-    }
-    res.json({ success: true, id: memId });
-  } catch (error: any) {
-    console.error('Error creating memory:', error);
-    res.status(500).json({ error: error.message });
+    const id = await insertMemory(authUserId(req), req.body || {});
+    res.json({ success: true, id });
+  } catch (error) {
+    persistFail(res, error);
   }
 });
 
-// Delete Memory
 app.delete('/api/memories/:id', async (req, res) => {
   try {
-    const { id } = req.params;
-    if (process.env.DATABASE_URL) {
-      const db = getDb();
-      await db.delete(schema.memories).where(eq(schema.memories.id, id));
-    }
+    await deleteMemory(authUserId(req), req.params.id);
     res.json({ success: true });
-  } catch (error: any) {
-    console.error('Error deleting memory:', error);
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    persistFail(res, error);
   }
 });
 
-// Create Task
 app.post('/api/tasks', async (req, res) => {
   try {
-    const { id, title, description, dueDate, status } = req.body;
-    if (!title) {
-      res.status(400).json({ error: 'Tytuł zadania jest wymagany' });
-      return;
-    }
-    const taskId = id || 'task_' + Date.now();
-    if (process.env.DATABASE_URL) {
-      const db = getDb();
-      await db.insert(schema.tasks).values({
-        id: taskId,
-        title,
-        description,
-        dueDate,
-        status: status || 'pending',
-        createdAt: new Date(),
-      });
-    }
-    res.json({ success: true, id: taskId });
-  } catch (error: any) {
-    console.error('Error creating task:', error);
-    res.status(500).json({ error: error.message });
+    const id = await insertTask(authUserId(req), req.body || {});
+    res.json({ success: true, id });
+  } catch (error) {
+    persistFail(res, error);
   }
 });
 
-// Update Task Status
 app.patch('/api/tasks/:id', async (req, res) => {
   try {
-    const { id } = req.params;
-    const { status } = req.body;
-    if (process.env.DATABASE_URL) {
-      const db = getDb();
-      await db
-        .update(schema.tasks)
-        .set({
-          status,
-          completedAt: status === 'completed' ? new Date() : null,
-        })
-        .where(eq(schema.tasks.id, id));
-    }
+    await patchTask(authUserId(req), req.params.id, req.body?.status || 'pending');
     res.json({ success: true });
-  } catch (error: any) {
-    console.error('Error updating task:', error);
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    persistFail(res, error);
   }
 });
 
-// Delete Task
 app.delete('/api/tasks/:id', async (req, res) => {
   try {
-    const { id } = req.params;
-    if (process.env.DATABASE_URL) {
-      const db = getDb();
-      await db.delete(schema.tasks).where(eq(schema.tasks.id, id));
-    }
+    await deleteTask(authUserId(req), req.params.id);
     res.json({ success: true });
-  } catch (error: any) {
-    console.error('Error deleting task:', error);
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    persistFail(res, error);
   }
 });
 
-// Create Reminder
 app.post('/api/reminders', async (req, res) => {
   try {
-    const { id, title, date, time, status, createdAt } = req.body;
-    const remId = id || 'rem_' + Date.now();
-    if (process.env.DATABASE_URL) {
-      const db = getDb();
-      await db
-        .insert(schema.reminders)
-        .values({
-          id: remId,
-          title,
-          date,
-          time,
-          status: status || 'active',
-          createdAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: schema.reminders.id,
-          set: {
-            title,
-            date,
-            time,
-            status: status || 'active',
-          },
-        });
-    }
-    const saved = {
-      id: remId,
-      title,
-      date,
-      time,
-      status: status || 'active',
-      createdAt: createdAt || new Date().toISOString(),
-    } as ReminderItem;
-    upsertCachedReminder(saved);
-    if (saved.status === 'active') {
-      void notifyReminderOnPhone(saved);
-    }
-    res.json({ success: true, id: remId });
-  } catch (error: any) {
-    console.error('Error creating reminder:', error);
-    res.status(500).json({ error: error.message });
+    const saved = await upsertReminder(authUserId(req), req.body || {});
+    upsertCachedReminder(saved.reminder);
+    res.json({ success: true, id: saved.id });
+  } catch (error) {
+    persistFail(res, error);
   }
 });
 
-// Update Reminder
 app.patch('/api/reminders/:id', async (req, res) => {
   try {
-    const { id } = req.params;
-    const { status, date, time, title } = req.body;
-    if (process.env.DATABASE_URL) {
-      const db = getDb();
-      const patch: Record<string, string> = {};
-      if (typeof status === 'string') patch.status = status;
-      if (typeof date === 'string') patch.date = date;
-      if (typeof time === 'string') patch.time = time;
-      if (typeof title === 'string') patch.title = title;
-      if (Object.keys(patch).length > 0) {
-        await db.update(schema.reminders).set(patch).where(eq(schema.reminders.id, id));
-      }
-    }
-    const current = getCachedReminder(id);
-    const saved = {
-      id,
-      title: typeof title === 'string' ? title : current?.title || '',
-      date: typeof date === 'string' ? date : current?.date || '',
-      time: typeof time === 'string' ? time : current?.time || '',
-      status: (typeof status === 'string' ? status : current?.status || 'active') as ReminderItem['status'],
-      createdAt: current?.createdAt || new Date().toISOString(),
-    };
-    upsertCachedReminder(saved);
-    if (saved.status === 'active') {
-      void notifyReminderOnPhone(saved);
-    }
+    const current = await patchReminder(authUserId(req), req.params.id, req.body || {});
+    if (current) upsertCachedReminder(current);
     res.json({ success: true });
-  } catch (error: any) {
-    console.error('Error updating reminder:', error);
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    persistFail(res, error);
   }
 });
 
-// Delete Reminder
 app.delete('/api/reminders/:id', async (req, res) => {
   try {
-    const { id } = req.params;
-    if (process.env.DATABASE_URL) {
-      const db = getDb();
-      await db.delete(schema.reminders).where(eq(schema.reminders.id, id));
-    }
-    removeCachedReminder(id);
+    await deleteReminder(authUserId(req), req.params.id);
+    removeCachedReminder(req.params.id);
     res.json({ success: true });
-  } catch (error: any) {
-    console.error('Error deleting reminder:', error);
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    persistFail(res, error);
   }
 });
 
@@ -416,13 +233,14 @@ app.post('/api/presence', (req, res) => {
   res.json({ success: true });
 });
 
-app.get('/api/phone-alerts', (_req, res) => {
-  res.json(getPhoneAlertInfo());
+app.get('/api/phone-alerts', async (req, res) => {
+  res.json(await getPhoneAlertInfo(authUserId(req)));
 });
 
-app.post('/api/phone-alerts/test', async (_req, res) => {
-  const ok = await sendPhonePush('Przypomnienie', 'Test alarmu na zablokowanym telefonie');
-  res.json({ success: ok, ...getPhoneAlertInfo() });
+app.post('/api/phone-alerts/test', async (req, res) => {
+  const info = await getPhoneAlertInfo(authUserId(req));
+  const ok = await sendPhonePush(info.topic, 'Przypomnienie', 'Test alarmu na zablokowanym telefonie');
+  res.json({ success: ok, ...info });
 });
 
 app.post('/api/phone-alerts/notify', async (req, res) => {
@@ -431,7 +249,7 @@ app.post('/api/phone-alerts/notify', async (req, res) => {
     res.status(400).json({ error: 'Brak przypomnienia' });
     return;
   }
-  const ok = await notifyReminderOnPhone({
+  const ok = await notifyReminderOnPhone(authUserId(req), {
     id: reminder.id,
     title: reminder.title,
     date: reminder.date || '',
@@ -442,79 +260,35 @@ app.post('/api/phone-alerts/notify', async (req, res) => {
   res.json({ success: ok });
 });
 
-// Save Chat Message
 app.post('/api/messages', async (req, res) => {
   try {
-    const { id, sender, text, actionMeta } = req.body;
-    const msgId = id || 'msg_' + Date.now();
-    if (process.env.DATABASE_URL) {
-      const db = getDb();
-      await db.insert(schema.chatMessages).values({
-        id: msgId,
-        sender,
-        text,
-        actionMeta: actionMeta ? JSON.stringify(actionMeta) : null,
-        timestamp: new Date(),
-      });
-    }
-    res.json({ success: true, id: msgId });
-  } catch (error: any) {
-    console.error('Error saving message:', error);
-    res.status(500).json({ error: error.message });
+    const id = await insertMessage(authUserId(req), req.body || {});
+    res.json({ success: true, id });
+  } catch (error) {
+    persistFail(res, error);
   }
 });
 
-// Save Call Log
 app.post('/api/call-logs', async (req, res) => {
   try {
-    const { id, caller, phone, subject, summary, actionTask, transcript } = req.body;
-    const callId = id || 'call_' + Date.now();
-    if (process.env.DATABASE_URL) {
-      const db = getDb();
-      await db.insert(schema.callLogs).values({
-        id: callId,
-        caller,
-        phone,
-        subject,
-        summary,
-        actionTask,
-        transcript: transcript ? JSON.stringify(transcript) : null,
-        timestamp: new Date(),
-      });
-    }
-    res.json({ success: true, id: callId });
-  } catch (error: any) {
-    console.error('Error saving call log:', error);
-    res.status(500).json({ error: error.message });
+    const id = await insertCallLog(authUserId(req), req.body || {});
+    res.json({ success: true, id });
+  } catch (error) {
+    persistFail(res, error);
   }
 });
 
-// Save Settings (Busy State, Voice Enabled)
 app.post('/api/settings', async (req, res) => {
   try {
-    const { key, value } = req.body;
-    if (process.env.DATABASE_URL) {
-      const db = getDb();
-      const stringValue = typeof value === 'string' ? value : JSON.stringify(value);
-      await db
-        .insert(schema.assistantSettings)
-        .values({
-          key,
-          value: stringValue,
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: schema.assistantSettings.key,
-          set: {
-            value: stringValue,
-            updatedAt: new Date(),
-          },
-        });
+    const key = typeof req.body?.key === 'string' ? req.body.key : '';
+    if (!key) {
+      res.status(400).json({ error: 'Brak klucza ustawienia' });
+      return;
     }
+    await upsertSetting(authUserId(req), key, req.body?.value);
     res.json({ success: true });
-  } catch (error: any) {
-    console.error('Error saving settings:', error);
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    persistFail(res, error);
   }
 });
 

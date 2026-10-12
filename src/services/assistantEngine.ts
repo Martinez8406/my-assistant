@@ -239,9 +239,10 @@ export async function processAssistantMessage(
 
   // 1. Try calling the backend Gemini API
   try {
+    const { authHeaders } = await import('./supabaseClient');
     const response = await fetch('/api/assistant/process', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await authHeaders(),
       body: JSON.stringify({
         userMessage: trimmed,
         memories,

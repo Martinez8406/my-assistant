@@ -6,6 +6,7 @@ import {
   CallLogItem,
   BusyState,
 } from '../types';
+import { authHeaders, getAccessToken } from './supabaseClient';
 
 export interface AppStateData {
   hasDatabase: boolean;
@@ -21,7 +22,7 @@ export interface AppStateData {
 
 export async function fetchServerState(): Promise<AppStateData | null> {
   try {
-    const res = await fetch('/api/state');
+    const res = await fetch('/api/state', { headers: await authHeaders() });
     if (!res.ok) return null;
     return await res.json();
   } catch (err) {
@@ -34,7 +35,7 @@ export async function saveMemoryToServer(memory: MemoryItem) {
   try {
     await fetch('/api/memories', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await authHeaders(),
       body: JSON.stringify(memory),
     });
   } catch (err) {
@@ -44,7 +45,10 @@ export async function saveMemoryToServer(memory: MemoryItem) {
 
 export async function deleteMemoryFromServer(id: string) {
   try {
-    await fetch(`/api/memories/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await fetch(`/api/memories/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: await authHeaders(),
+    });
   } catch (err) {
     console.warn('Failed to delete memory from server:', err);
   }
@@ -54,7 +58,7 @@ export async function saveTaskToServer(task: TaskItem) {
   try {
     await fetch('/api/tasks', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await authHeaders(),
       body: JSON.stringify(task),
     });
   } catch (err) {
@@ -66,7 +70,7 @@ export async function updateTaskStatusOnServer(id: string, status: 'pending' | '
   try {
     await fetch(`/api/tasks/${encodeURIComponent(id)}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await authHeaders(),
       body: JSON.stringify({ status }),
     });
   } catch (err) {
@@ -76,7 +80,10 @@ export async function updateTaskStatusOnServer(id: string, status: 'pending' | '
 
 export async function deleteTaskFromServer(id: string) {
   try {
-    await fetch(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await fetch(`/api/tasks/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: await authHeaders(),
+    });
   } catch (err) {
     console.warn('Failed to delete task from server:', err);
   }
@@ -86,7 +93,7 @@ export async function saveReminderToServer(reminder: ReminderItem) {
   try {
     await fetch('/api/reminders', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await authHeaders(),
       body: JSON.stringify(reminder),
     });
   } catch (err) {
@@ -101,7 +108,7 @@ export async function updateReminderOnServer(
   try {
     await fetch(`/api/reminders/${encodeURIComponent(id)}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await authHeaders(),
       body: JSON.stringify(patch),
     });
   } catch (err) {
@@ -113,7 +120,7 @@ export async function sendPresenceToServer(reminders: ReminderItem[]) {
   try {
     await fetch('/api/presence', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await authHeaders(),
       body: JSON.stringify({
         reminders: reminders.filter((reminder) => reminder.status === 'active'),
       }),
@@ -125,11 +132,16 @@ export async function sendPresenceToServer(reminders: ReminderItem[]) {
 
 export function sendLeavingPresence() {
   try {
-    void fetch('/api/presence', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ leaving: true }),
-      keepalive: true,
+    void getAccessToken().then((token) => {
+      void fetch('/api/presence', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ leaving: true }),
+        keepalive: true,
+      });
     });
   } catch {
     // Best-effort on tab close.
@@ -138,7 +150,10 @@ export function sendLeavingPresence() {
 
 export async function deleteReminderFromServer(id: string) {
   try {
-    await fetch(`/api/reminders/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await fetch(`/api/reminders/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: await authHeaders(),
+    });
   } catch (err) {
     console.warn('Failed to delete reminder from server:', err);
   }
@@ -148,7 +163,7 @@ export async function saveMessageToServer(message: ChatMessage) {
   try {
     await fetch('/api/messages', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await authHeaders(),
       body: JSON.stringify(message),
     });
   } catch (err) {
@@ -160,7 +175,7 @@ export async function saveCallLogToServer(callLog: CallLogItem) {
   try {
     await fetch('/api/call-logs', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await authHeaders(),
       body: JSON.stringify(callLog),
     });
   } catch (err) {
@@ -172,7 +187,7 @@ export async function saveSettingToServer(key: string, value: any) {
   try {
     await fetch('/api/settings', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await authHeaders(),
       body: JSON.stringify({ key, value }),
     });
   } catch (err) {
