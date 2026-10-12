@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, Database, Trash2, Plus, CheckCircle2, Circle, Copy, Check, Clock, Brain, CheckSquare, Bell, PhoneCall } from 'lucide-react';
 import { MemoryItem, TaskItem, ReminderItem, CallLogItem } from '../types';
+import { CalendarAddButton } from './CalendarAddButton';
 
 interface MemoryDrawerProps {
   isOpen: boolean;
@@ -315,12 +316,17 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
                       </div>
                     </div>
 
-                    <button
-                      onClick={() => onDeleteTask(task.id)}
-                      className="text-[#8c857d] hover:text-red-600 p-1"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      {task.status !== 'completed' && (
+                        <CalendarAddButton kind="task" item={task} compact />
+                      )}
+                      <button
+                        onClick={() => onDeleteTask(task.id)}
+                        className="text-[#8c857d] hover:text-red-600 p-1"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))
               )}
@@ -406,6 +412,7 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5">
+                      <CalendarAddButton kind="reminder" item={rem} compact />
                       <button
                         onClick={() => onTestReminder(rem)}
                         className="rounded-full border border-[#f0e4d0] bg-white px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#b45309] hover:bg-[#fffcf5]"

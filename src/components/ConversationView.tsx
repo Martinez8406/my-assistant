@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Bot, User, CheckCircle2, Clock, Bookmark, PhoneIncoming } from 'lucide-react';
 import { ChatMessage, TaskItem } from '../types';
+import { CalendarAddButton } from './CalendarAddButton';
 
 interface ConversationViewProps {
   messages: ChatMessage[];
@@ -115,6 +116,11 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
                         <p className="mt-1.5 text-sm font-medium text-[#1a1a1a]">
                           {msg.actionMeta.data?.title}
                         </p>
+                        {msg.actionMeta.data?.title && (
+                          <div className="mt-2">
+                            <CalendarAddButton kind="task" item={msg.actionMeta.data} />
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -128,6 +134,11 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
                         <p className="mt-1.5 text-sm font-medium text-[#1a1a1a]">
                           {msg.actionMeta.data?.title}
                         </p>
+                        {msg.actionMeta.data?.title && msg.actionMeta.data?.date && (
+                          <div className="mt-2">
+                            <CalendarAddButton kind="reminder" item={msg.actionMeta.data} />
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -140,6 +151,11 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
                         <p className="mt-1.5 text-sm font-medium text-[#1a1a1a]">
                           {msg.actionMeta.data?.title}
                         </p>
+                        {msg.actionMeta.data?.title && msg.actionMeta.data?.date && (
+                          <div className="mt-2">
+                            <CalendarAddButton kind="reminder" item={msg.actionMeta.data} />
+                          </div>
+                        )}
                       </div>
                     )}
 
