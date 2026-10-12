@@ -2,6 +2,8 @@ import type { VercelRequest, VercelResponse } from '../types';
 import { queryParam, sendError } from '../_lib/http';
 import { dispatchDueReminders } from '../_lib/phonePush';
 
+export const config = { runtime: 'nodejs', maxDuration: 30 };
+
 function isCronAuthorized(req: VercelRequest): boolean {
   const secret = process.env.CRON_SECRET?.trim();
   if (!secret) return true;

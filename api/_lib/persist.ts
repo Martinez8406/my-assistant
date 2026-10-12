@@ -1,6 +1,6 @@
 import { desc, eq } from 'drizzle-orm';
-import { ReminderItem } from '../../src/types';
 import { getDb, hasDatabase, schema } from './db';
+import type { ReminderItem } from './models';
 import { scheduleReminderPush } from './phonePush';
 
 function asString(value: unknown, fallback = ''): string {

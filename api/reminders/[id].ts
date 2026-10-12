@@ -2,6 +2,8 @@ import type { VercelRequest, VercelResponse } from '../types';
 import { queryParam, readBody, sendError } from '../_lib/http';
 import { deleteReminder, patchReminder } from '../_lib/persist';
 
+export const config = { runtime: 'nodejs' };
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const id = queryParam(req, 'id');
   if (!id) {

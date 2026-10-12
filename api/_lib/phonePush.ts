@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
-import { ReminderItem } from '../../src/types';
-import { getReminderDueAt, isReminderDue } from '../../src/utils/reminderSchedule';
 import { getDb, hasDatabase, schema } from './db';
+import type { ReminderItem } from './models';
+import { getReminderDueAt, isReminderDue } from './reminderDue';
 
 const MAX_OVERDUE_MS = 12 * 60 * 60 * 1000;
 const MAX_NTFY_DELAY_MS = 3 * 24 * 60 * 60 * 1000 - 60_000;

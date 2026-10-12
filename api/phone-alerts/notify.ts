@@ -1,7 +1,9 @@
 import type { VercelRequest, VercelResponse } from '../types';
 import { readBody, sendError } from '../_lib/http';
+import type { ReminderItem } from '../_lib/models';
 import { notifyReminderOnPhone } from '../_lib/phonePush';
-import { ReminderItem } from '../../src/types';
+
+export const config = { runtime: 'nodejs' };
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
