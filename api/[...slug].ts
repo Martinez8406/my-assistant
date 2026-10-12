@@ -1,7 +1,43 @@
 import type { VercelRequest, VercelResponse } from './types';
-import { isCronAuthorized, publicSupabaseConfig, requireUser } from '../lib/userGate';
 import { queryParam, readBody, sendError } from './_lib/http';
 import type { ReminderItem } from './_lib/models';
+
+function publicSupabaseConfig() {
+  const url = (process.env.SUPABASE_URL || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/(rest|auth)\/v1$/i, '');
+  const anonKey = (process.env.SUPABASE_ANON_KEY || '').trim();
+  return { url, anonKey };
+}
+
+function isCronAuthorized(req: VercelRequest) {
+  const secret = process.env.CRON_SECRET?.trim();
+  if (!secret) return false;
+  const header = String(req.headers?.authorization || req.headers?.Authorization || '');
+  if (header === `Bearer ${secret}`) return true;
+  const query = req.query?.secret;
+  const querySecret = Array.isArray(query) ? query[0] : query;
+  return String(querySecret || '') === secret;
+}
+
+async function requireUser(req: VercelRequest) {
+  const raw = req.headers?.authorization || req.headers?.Authorization || '';
+  const header = Array.isArray(raw) ? raw[0] : String(raw || '');
+  const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
+  const { url, anonKey } = publicSupabaseConfig();
+  if (!url || !anonKey || !token) return null;
+  try {
+    const res = await fetch(`${url}/auth/v1/user`, {
+      headers: { Authorization: `Bearer ${token}`, apikey: anonKey },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { id?: string };
+    return data.id ? data : null;
+  } catch {
+    return null;
+  }
+}
 
 function slugParts(req: VercelRequest): string[] {
   const raw = req.query?.slug;
