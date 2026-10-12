@@ -1,9 +1,9 @@
 import { execFile } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
-import https from 'https';
 import os from 'os';
 import path from 'path';
+import { persistNtfyTopic, scheduleReminderPush, sendPhonePush as sendPhonePushRemote } from '../../api/_lib/phonePush';
 import { ReminderItem } from '../types';
 import { getReminderDueAt, isReminderDue } from '../utils/reminderSchedule';
 import { getDb, schema } from '../db';
@@ -90,64 +90,19 @@ export function getPhoneAlertInfo() {
   };
 }
 
-function postNtfy(urlStr: string, headers: Record<string, string>, body: string): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const url = new URL(urlStr);
-    const payload = Buffer.from(body, 'utf8');
-    const req = https.request(
-      {
-        hostname: url.hostname,
-        port: url.port || 443,
-        path: url.pathname,
-        method: 'POST',
-        headers: {
-          ...headers,
-          'Content-Type': 'text/plain; charset=utf-8',
-          'Content-Length': payload.length,
-        },
-        rejectUnauthorized: false,
-      },
-      (res) => {
-        res.resume();
-        resolve(res.statusCode || 500);
-      }
-    );
-    req.on('error', reject);
-    req.write(payload);
-    req.end();
-  });
-}
-
 export async function notifyReminderOnPhone(reminder: ReminderItem): Promise<boolean> {
   if (phoneNotifiedIds.has(reminder.id)) return true;
-  phoneNotifiedIds.add(reminder.id);
-  return sendPhonePush('Przypomnienie', `${reminder.title} · ${reminder.time}`);
+  const topic = getNtfyTopic();
+  if (topic) await persistNtfyTopic(topic);
+  const ok = await scheduleReminderPush(reminder);
+  if (ok) phoneNotifiedIds.add(reminder.id);
+  return ok;
 }
 
 export async function sendPhonePush(title: string, body: string): Promise<boolean> {
-  const { topic, server } = getPhoneAlertInfo();
-  if (!topic) return false;
-
-  try {
-    const status = await postNtfy(
-      `${server}/${encodeURIComponent(topic)}`,
-      {
-        Title: title,
-        Priority: 'urgent',
-        Tags: 'alarm_clock',
-      },
-      body
-    );
-    if (status >= 200 && status < 300) {
-      console.log(`Phone reminder sent via ntfy (${status}): ${body}`);
-      return true;
-    }
-    console.warn('Phone reminder failed with status:', status);
-    return false;
-  } catch (error) {
-    console.warn('Phone reminder failed:', error);
-    return false;
-  }
+  const topic = getNtfyTopic();
+  if (topic) await persistNtfyTopic(topic);
+  return sendPhonePushRemote(title, body);
 }
 
 function escapeXml(value: string) {
@@ -284,6 +239,8 @@ async function dispatchDueReminders() {
 export function startReminderDispatcher() {
   if (dispatcherStarted || process.env.VERCEL) return;
   dispatcherStarted = true;
+  const topic = getNtfyTopic();
+  if (topic) void persistNtfyTopic(topic);
   void dispatchDueReminders();
   setInterval(() => {
     void dispatchDueReminders();

@@ -335,14 +335,18 @@ app.post('/api/reminders', async (req, res) => {
           },
         });
     }
-    upsertCachedReminder({
+    const saved = {
       id: remId,
       title,
       date,
       time,
       status: status || 'active',
       createdAt: createdAt || new Date().toISOString(),
-    });
+    } as ReminderItem;
+    upsertCachedReminder(saved);
+    if (saved.status === 'active') {
+      void notifyReminderOnPhone(saved);
+    }
     res.json({ success: true, id: remId });
   } catch (error: any) {
     console.error('Error creating reminder:', error);
@@ -367,14 +371,18 @@ app.patch('/api/reminders/:id', async (req, res) => {
       }
     }
     const current = getCachedReminder(id);
-    upsertCachedReminder({
+    const saved = {
       id,
       title: typeof title === 'string' ? title : current?.title || '',
       date: typeof date === 'string' ? date : current?.date || '',
       time: typeof time === 'string' ? time : current?.time || '',
       status: (typeof status === 'string' ? status : current?.status || 'active') as ReminderItem['status'],
       createdAt: current?.createdAt || new Date().toISOString(),
-    });
+    };
+    upsertCachedReminder(saved);
+    if (saved.status === 'active') {
+      void notifyReminderOnPhone(saved);
+    }
     res.json({ success: true });
   } catch (error: any) {
     console.error('Error updating reminder:', error);

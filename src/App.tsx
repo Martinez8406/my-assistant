@@ -233,10 +233,12 @@ export default function App() {
           INITIAL_TASKS.forEach(saveTaskToServer);
         }
 
-        if (serverData.reminders && serverData.reminders.length > 0) {
-          setReminders(serverData.reminders);
-        } else {
-          INITIAL_REMINDERS.forEach(saveReminderToServer);
+        if (Array.isArray(serverData.reminders) && serverData.reminders.length > 0) {
+          setReminders((prev) => {
+            const merged = new Map(prev.map((item) => [item.id, item]));
+            for (const item of serverData.reminders!) merged.set(item.id, item);
+            return [...merged.values()];
+          });
         }
 
         if (serverData.callLogs && serverData.callLogs.length > 0) {

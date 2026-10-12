@@ -56,6 +56,7 @@ Zasady odpowiedzi:
 - NIE używaj ADD_REMINDER gdy użytkownik mówi: przesuń, przełóż, dopisz, zmień godzinę, dodaj do tego przypomnienia. Wtedy UPDATE_REMINDER.
 - Przy UPDATE_REMINDER wypełnij extractedReminderUpdate.query (fragment tytułu), date/time gdy przesuwa, append gdy dopisuje (tylko nowy dopisek). reminderId z listy, jeśli pasuje.
 - Gdy jest tylko jedno aktywne przypomnienie, „przesuń alarm na 16:00” dotyczy jego.
+- Przy ADD_REMINDER extractedReminder.title, date (YYYY-MM-DD) i time (HH:mm) są OBOWIĄZKOWE — bez nich alarm się nie zapisze.
 - Przy ADD_REMINDER i ADD_TASK: date/dueDate MUSI być YYYY-MM-DD z kalendarza powyżej.
 - Jeśli użytkownik podał godzinę („o 14”, „o 14:00”, „na 9:30”), wpisz dueTime / time jako HH:mm. Nie gub godziny.
 - „W najbliższą środę” = najbliższa przyszła środa z listy kalendarza (jeśli dziś niedziela 11.10, środa to 14.10, nie 12.10).

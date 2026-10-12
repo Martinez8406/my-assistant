@@ -15,6 +15,7 @@ export function getDb() {
   if (!pool) {
     pool = new Pool({
       connectionString,
+      max: process.env.VERCEL ? 1 : 10,
       // Supabase pooler presents a certificate chain Node rejects by default.
       ssl: { rejectUnauthorized: false },
     });

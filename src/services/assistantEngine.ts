@@ -422,6 +422,23 @@ function handleGeminiResponse(data: any, originalInput: string, reminders: Remin
       title: 'Ustawiono przypomnienie',
       data: reminder,
     };
+  } else if (result.intent !== 'UPDATE_REMINDER') {
+    const looksLikeReminder =
+      data.intent === 'ADD_REMINDER' ||
+      /(?:przypomnij(?:\s+mi)?|ustaw\s+alarm|włącz\s+alarm|alarm\s+na|zbudź\s+mnie|obudź\s+mnie)/i.test(
+        originalInput
+      );
+    if (looksLikeReminder) {
+      const local = processLocalAssistantMessage(originalInput, [], [], reminders, []);
+      if (local.newReminder) {
+        result.intent = 'ADD_REMINDER';
+        result.newReminder = local.newReminder;
+        result.actionMeta = local.actionMeta;
+        if (!result.reply || result.reply === 'Przyjąłem.') {
+          result.reply = local.reply;
+        }
+      }
+    }
   }
 
   if (data.completedTaskId) {

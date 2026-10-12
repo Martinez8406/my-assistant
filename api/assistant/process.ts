@@ -34,7 +34,7 @@ Zadania: ${JSON.stringify(tasks || [])}
 Przypomnienia: ${JSON.stringify(reminders || [])}
 
 Intencje:
-- ADD_REMINDER = nowe przypomnienie/alarm
+- ADD_REMINDER = nowe przypomnienie/alarm. extractedReminder.title, date (YYYY-MM-DD) i time (HH:mm) są OBOWIĄZKOWE — bez nich alarm się nie zapisze.
 - UPDATE_REMINDER = przesuń istniejący alarm, zmień godzinę/datę albo dopisz treść. NIE twórz nowego.
   Używaj gdy użytkownik mówi: przesuń, przełóż, dopisz, zmień godzinę, dodaj do tego przypomnienia.
   extractedReminderUpdate: { query (fragment tytułu), reminderId z listy jeśli pasuje, date, time, append (tylko nowy dopisek) }

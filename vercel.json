@@ -2,6 +2,12 @@
   "buildCommand": "npx vite build",
   "outputDirectory": "dist",
   "framework": "vite",
+  "crons": [
+    {
+      "path": "/api/cron/reminders",
+      "schedule": "* * * * *"
+    }
+  ],
   "functions": {
     "api/tts.ts": {
       "maxDuration": 60
@@ -14,6 +20,9 @@
     },
     "api/assistant/categorize.ts": {
       "maxDuration": 60
+    },
+    "api/cron/reminders.ts": {
+      "maxDuration": 30
     }
   }
 }
