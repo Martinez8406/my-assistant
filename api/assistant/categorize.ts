@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '../types';
-import { requireUser } from '../_lib/auth';
+import { requireUser } from '../../lib/userGate';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {

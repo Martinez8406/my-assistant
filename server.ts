@@ -3,7 +3,7 @@ import path from 'path';
 import https from 'https';
 import dotenv from 'dotenv';
 import { processAssistantWithGpt } from './src/server/assistantProcess';
-import { publicSupabaseConfig, requireUser } from './api/_lib/auth';
+import { publicSupabaseConfig, requireUser } from './lib/userGate';
 import {
   deleteMemory,
   deleteReminder,

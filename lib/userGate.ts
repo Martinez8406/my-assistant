@@ -3,15 +3,11 @@ export type AuthUser = { id: string; email: string };
 export const LEGACY_USER_ID = '__legacy__';
 
 function normalizeSupabaseUrl(raw: string) {
-  try {
-    const parsed = new URL(raw.trim());
-    parsed.pathname = '';
-    parsed.search = '';
-    parsed.hash = '';
-    return parsed.toString().replace(/\/$/, '');
-  } catch {
-    return raw.trim().replace(/\/+$/, '').replace(/\/(rest|auth)\/v1$/i, '');
-  }
+  return raw
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/(rest|auth)\/v1$/i, '')
+    .replace(/\/+$/, '');
 }
 
 export function publicSupabaseConfig() {

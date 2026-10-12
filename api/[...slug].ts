@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from './types';
-import { isCronAuthorized, publicSupabaseConfig, requireUser } from './_lib/auth';
+import { isCronAuthorized, publicSupabaseConfig, requireUser } from '../lib/userGate';
 import { queryParam, readBody, sendError } from './_lib/http';
 import type { ReminderItem } from './_lib/models';
 
